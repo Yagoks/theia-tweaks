@@ -134,5 +134,9 @@ Mass Edit also replaces region dragging, so dragging a placed area's shape handl
 
 Coven's Automation Toolkit (Chris's Premades 2) ends a grapple when the grappled creature is teleported or forced out of reach, but a grappler walking away left it behind. When a grappler moves without teleporting, the creatures it grapples move with it by the same offset, keeping their place beside it on the grid. The active GM moves them, so it also works when a player moves the grappler. Speed isn't halved.
 
+## Frenzied Madness on the token HUD
+
+The Theia_Frenzied_Madness macro keeps one "Frenzied Madness (n/5)" effect per creature. Its stacks 1 to 4 are token statuses, each with its own numbered icon (`Atlantis/icons/frenzied-madness-1.webp` to `-4.webp`), so the token shows how close the madness is to bursting. The GM can set the stacks from the token HUD: picking a level replaces the creature's current madness effect with that level. The status always follows the stack count, however the effect was created.
+
 ## Install
 Manifest URL: `https://github.com/Yagoks/theia-tweaks/releases/latest/download/module.json`
