@@ -871,3 +871,53 @@ Hooks.on("renderHitPointsFlow", (app, element) => {
     button.dataset.tooltip = "One reroll left. If you reroll, you must keep the new result.";
   }
 });
+
+// ------------------------------------------------------------------------------------------------------------------
+// Frenzied Madness stacks as token statuses. Theia_Frenzied_Madness keeps one "Frenzied Madness (n/5)" effect with
+// flags.theia-tweaks.madness = n; statuses 1–4 let the GM set the stacks from the token HUD. Picking a level from the
+// HUD replaces the creature's current madness effect with that level.
+const MADNESS_LEVELS = [1, 2, 3, 4];
+const madnessStatus = n => `frenzied-madness-${n}`;
+
+// Registered on "ready": other modules rebuild CONFIG.statusEffects during init/setup.
+Hooks.once("ready", () => {
+  for (const n of MADNESS_LEVELS) {
+    if (CONFIG.statusEffects.some(s => s.id === madnessStatus(n))) continue;
+    CONFIG.statusEffects.push({
+      id: madnessStatus(n),
+      name: `Frenzied Madness (${n}/5)`,
+      img: `Atlantis/icons/frenzied-madness-${n}.webp`
+    });
+  }
+});
+
+Hooks.on("createActiveEffect", async (effect, options, userId) => {
+  if (userId !== game.user.id) return;
+  const actor = effect.parent;
+  if (!(actor instanceof Actor)) return;
+  const level = MADNESS_LEVELS.find(n => effect.statuses?.has(madnessStatus(n)));
+  if (!level || effect.getFlag(MODULE_ID, "madness") !== undefined) return;
+  // Picked from the HUD: drop the old madness effect and turn this one into the macro's effect.
+  const old = actor.effects.filter(e => e.id !== effect.id && e.getFlag(MODULE_ID, "madness") !== undefined);
+  if (old.length) await actor.deleteEmbeddedDocuments("ActiveEffect", old.map(e => e.id));
+  await effect.update({
+    name: `Frenzied Madness (${level}/5)`,
+    description: "<p>The yellow light of the Frenzied Flame flickers behind the eyes. At 5 stacks the madness bursts (3d10 Psychic, Stunned until the end of the creature's next turn). Fades on a Short or Long Rest.</p>",
+    [`flags.${MODULE_ID}.madness`]: level,
+    "flags.dae.specialDuration": ["shortRest", "longRest"]
+  });
+});
+
+// Keep the madness effect's status in step with its stack count, however it was created (the macro's effect helper
+// drops `statuses`), so the token HUD always highlights the current level.
+const madnessLevelStatus = n => madnessStatus(Math.min(Math.max(Number(n) || 1, 1), 4));
+Hooks.on("preCreateActiveEffect", (effect, data) => {
+  const n = foundry.utils.getProperty(data, `flags.${MODULE_ID}.madness`);
+  if (n === undefined || effect.statuses?.has(madnessLevelStatus(n))) return;
+  effect.updateSource({ statuses: [madnessLevelStatus(n)] });
+});
+Hooks.on("preUpdateActiveEffect", (effect, changes) => {
+  const n = foundry.utils.getProperty(changes, `flags.${MODULE_ID}.madness`);
+  if (n === undefined) return;
+  changes.statuses = [madnessLevelStatus(n)];
+});
