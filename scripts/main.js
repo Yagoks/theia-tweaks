@@ -240,6 +240,17 @@ Hooks.on("moveToken", (document, movement) => {
   for (const token of grappled) token.update({ x: token.x + dx, y: token.y + dy });
 });
 
+/**
+ * Coven's Automation Toolkit gives its two grapple effects ("Grappling X" on the grappler, "Grappled by Y" on the
+ * target) the image of the item used to grapple, usually the unarmed-strike fist, which other effects also use.
+ * Both effects get dnd5e's Grappled condition icon instead, so a grapple always reads as one at a glance.
+ */
+const GRAPPLE_ICON = "systems/dnd5e/icons/svg/statuses/grappled.svg";
+Hooks.on("preCreateActiveEffect", effect => {
+  const identifier = effect.flags?.cat?.identifier;
+  if ((identifier === "grappleSource") || (identifier === "grappleTarget")) effect.updateSource({ img: GRAPPLE_ICON });
+});
+
 /* -------------------------------------------- */
 /*  Multi-beam spells                           */
 /* -------------------------------------------- */
@@ -920,4 +931,37 @@ Hooks.on("preUpdateActiveEffect", (effect, changes) => {
   const n = foundry.utils.getProperty(changes, `flags.${MODULE_ID}.madness`);
   if (n === undefined) return;
   changes.statuses = [madnessLevelStatus(n)];
+});
+
+// ------------------------------------------------------------------------------------------------------------------
+// Scene lights switch (GM). One button in the Token and Lighting controls turns every light of the viewed scene off
+// or back on. Lights are switched off by hiding them, so neither the scene's darkness nor the world time can light
+// them again until the GM presses the button again. Lights that were already hidden stay hidden.
+const LIGHTS_OFF = "lightsOff";
+
+async function switchSceneLights(scene, off) {
+  if (!scene || !game.user.isGM) return;
+  const updates = off
+    ? scene.lights.filter(l => !l.hidden).map(l => ({ _id: l.id, hidden: true, [`flags.${MODULE_ID}.switchedOff`]: true }))
+    : scene.lights.filter(l => l.getFlag(MODULE_ID, "switchedOff"))
+      .map(l => ({ _id: l.id, hidden: false, [`flags.${MODULE_ID}.-=switchedOff`]: null }));
+  if (updates.length) await scene.updateEmbeddedDocuments("AmbientLight", updates);
+  await scene.setFlag(MODULE_ID, LIGHTS_OFF, off);
+}
+
+Hooks.on("getSceneControlButtons", controls => {
+  if (!game.user.isGM) return;
+  const off = !!canvas.scene?.getFlag(MODULE_ID, LIGHTS_OFF);
+  const tool = {
+    name: "theiaSceneLights",
+    order: 99,
+    title: off ? "Scene lights are off: turn them back on" : "Turn every light of this scene off",
+    icon: off ? "fa-regular fa-lightbulb" : "fa-solid fa-lightbulb",
+    toggle: true,
+    active: off,
+    onChange: (event, active) => switchSceneLights(canvas.scene, active).then(() => ui.controls.render())
+  };
+  for (const group of [controls.tokens, controls.lighting]) {
+    if (group?.tools) group.tools.theiaSceneLights = { ...tool };
+  }
 });
