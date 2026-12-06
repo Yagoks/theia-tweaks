@@ -252,6 +252,45 @@ Hooks.on("preCreateActiveEffect", effect => {
 });
 
 /* -------------------------------------------- */
+/*  Effect durations with Seasons & Stars       */
+/* -------------------------------------------- */
+
+/**
+ * Foundry 14 measures time-based effect durations with the world calendar (componentsToTime, componentsToUnit,
+ * difference, timeToComponents, format). Seasons & Stars replaces those methods with date arithmetic, where day 0
+ * means "the day before day 1": a 6-second remainder came out as -86394 seconds, so time-based effects (Giant's
+ * Might, Hex…) never expired, and their remaining time was labelled as a date. While an effect's time-based duration
+ * is prepared, the core calendar arithmetic and formatting are used instead; the calendar keeps its own methods
+ * everywhere else. Combat advances the world time 6 seconds per round, so these effects also run out in combat.
+ */
+const CORE_DURATION_METHODS = ["componentsToTime", "componentsToUnit", "difference", "timeToComponents", "format"];
+
+function withCoreCalendarArithmetic(fn) {
+  const calendar = game.time?.calendar;
+  const core = foundry.data?.CalendarData?.prototype;
+  if (!calendar || !core || (calendar.constructor === foundry.data.CalendarData)) return fn();
+  const own = CORE_DURATION_METHODS.filter(m => Object.hasOwn(calendar, m)).map(m => [m, calendar[m]]);
+  for (const m of CORE_DURATION_METHODS) calendar[m] = core[m];
+  try { return fn(); }
+  finally {
+    for (const m of CORE_DURATION_METHODS) delete calendar[m];
+    for (const [m, value] of own) calendar[m] = value;
+  }
+}
+
+Hooks.once("init", () => {
+  if ((game.release.generation < 14) || !game.modules.get("seasons-and-stars")?.active) return;
+  const target = "foundry.documents.ActiveEffect.prototype._prepareTimeBasedDuration";
+  const wrapper = function(wrapped, ...args) { return withCoreCalendarArithmetic(() => wrapped(...args)); };
+  if (game.modules.get("lib-wrapper")?.active) libWrapper.register(MODULE_ID, target, wrapper, "WRAPPER");
+  else {
+    const proto = foundry.documents.ActiveEffect.prototype;
+    const original = proto._prepareTimeBasedDuration;
+    proto._prepareTimeBasedDuration = function(...args) { return wrapper.call(this, original.bind(this), ...args); };
+  }
+});
+
+/* -------------------------------------------- */
 /*  Multi-beam spells                           */
 /* -------------------------------------------- */
 

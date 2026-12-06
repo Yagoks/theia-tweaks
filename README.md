@@ -136,6 +136,10 @@ Coven's Automation Toolkit (Chris's Premades 2) ends a grapple when the grappled
 
 The toolkit gives its two grapple effects ("Grappling X" and "Grappled by Y") the image of the item used to grapple, usually the unarmed-strike fist, which other effects also use. Both get dnd5e's Grappled condition icon instead.
 
+## Effect durations with Seasons & Stars (Foundry 14)
+
+Foundry 14 ends effects with a time-based duration (1 minute, 1 hour…) when the world time passes it, outside or inside combat (each round advances the clock 6 seconds). It measures the remaining time with the world calendar, and Seasons & Stars' calendar does date arithmetic there: "0 days and 6 seconds" became minus one day, so those effects never expired (Giant's Might, Hex…) and their remaining time showed as a date. While an effect's duration is measured, this module uses Foundry's own calendar arithmetic and formatting; Seasons & Stars keeps its calendar everywhere else. Needs libWrapper (falls back to a direct patch).
+
 ## Scene lights switch
 
 A GM button in the Token and Lighting controls turns every light of the viewed scene off, or back on. Lights are switched off by hiding them, so neither the scene's darkness nor the world clock lights them again until the button is pressed again. Lights that were already hidden stay hidden.
