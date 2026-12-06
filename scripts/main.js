@@ -252,58 +252,6 @@ Hooks.on("preCreateActiveEffect", effect => {
 });
 
 /* -------------------------------------------- */
-/*  Grave Touched in the Optional Bonus dialog  */
-/* -------------------------------------------- */
-
-/**
- * Grave Touched (Undead warlock): once per turn, when you hit with an attack roll, the damage can become Necrotic;
- * in Form of Dread it also rolls one extra damage die. Chris's Premades asks in a separate confirm dialog. This
- * registers a Coven's Automation Toolkit macro (source "theia-tweaks", identifier "theiaGraveTouched") that offers
- * it as a rider in the toolkit's "Optional Bonus" damage dialog, next to the other bonuses:
- * - actorOptionalBonusDamage: when the attack hit, it is your turn and the item has a use left, offer the rider
- *   (formula 0, or the extra die in Form of Dread). Picking it spends the use and marks the workflow.
- * - actorDamageRollComplete: after the dialog's rolls are merged, a marked workflow's damage becomes Necrotic.
- * The item points at it with flags.cat.macros.roll = [{ source: "theia-tweaks", identifier: "theiaGraveTouched" }].
- */
-const GRAVE_TOUCHED = "theiaGraveTouched";
-
-function graveTouchedFormOfDread(actor) {
-  return actor.effects.some(e => !e.disabled
-    && ((e.flags?.cat?.identifier === "formOfDreadActive") || /form of dread/i.test(e.name)));
-}
-
-async function graveTouchedOffer({ document: item, workflow, token }) {
-  if (!(workflow.hitTargets?.size ?? workflow.hitTargets?.count)) return;
-  if (!item.system.uses?.value || !workflow.activity?.hasAttack) return;
-  const tokenDocument = token?.document ?? token ?? workflow.token?.document;
-  if (game.combat?.started && !cat.utils.combatUtils.isOwnTurn(tokenDocument)) return;
-  const faces = workflow.damageRolls?.[0]?.dice?.[0]?.faces;
-  const formula = (faces && graveTouchedFormOfDread(item.actor)) ? `1d${faces}` : "0";
-  return new cat.lib.DamageBonus(item, { formula, optional: true, type: "necrotic" }).withOnUse(async ({ workflow: wf }) => {
-    wf[GRAVE_TOUCHED] = true;
-    await item.update({ "system.uses.spent": (item.system.uses.spent ?? 0) + 1 });
-  });
-}
-
-async function graveTouchedConvert({ workflow }) {
-  if (!workflow[GRAVE_TOUCHED]) return;
-  workflow[GRAVE_TOUCHED] = false;
-  const rolls = await Promise.all(workflow.damageRolls.map(r => cat.utils.rollUtils.getChangedDamageRoll(r, "necrotic")));
-  await workflow.setDamageRolls(rolls);
-}
-
-Hooks.once("setup", () => {
-  if (!game.modules.get("cat")?.active || !globalThis.cat?.api?.registerFnMacro) return;
-  cat.api.registerFnMacro({
-    source: MODULE_ID, identifier: GRAVE_TOUCHED, rules: "all",
-    roll: [
-      { pass: "actorOptionalBonusDamage", macro: graveTouchedOffer, priority: 250 },
-      { pass: "actorDamageRollComplete", macro: graveTouchedConvert, priority: 500 }
-    ]
-  });
-});
-
-/* -------------------------------------------- */
 /*  Multi-beam spells                           */
 /* -------------------------------------------- */
 
