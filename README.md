@@ -136,12 +136,6 @@ Coven's Automation Toolkit (Chris's Premades 2) ends a grapple when the grappled
 
 The toolkit gives its two grapple effects ("Grappling X" and "Grappled by Y") the image of the item used to grapple, usually the unarmed-strike fist, which other effects also use. Both get dnd5e's Grappled condition icon instead.
 
-## Grave Touched in the Optional Bonus dialog
-
-Chris's Premades asks about Grave Touched (Undead warlock) in a separate confirm dialog. This module registers a Coven's Automation Toolkit macro (source `theia-tweaks`, identifier `theiaGraveTouched`) that offers it as a rider in the toolkit's **Optional Bonus** damage dialog, with the other bonuses (Agonizing Blast, Hex, Pact of the Strings…). It shows when an attack roll hit, on your turn, while the item has a use left; picking it spends the use and turns the attack's damage into Necrotic. In Form of Dread it also adds one extra damage die.
-
-The item uses it through `flags.cat.macros.roll` = `[{ source: "theia-tweaks", identifier: "theiaGraveTouched", rules: "all" }]`, in place of Chris's Premades' `grave-touched` macro.
-
 ## Scene lights switch
 
 A GM button in the Token and Lighting controls turns every light of the viewed scene off, or back on. Lights are switched off by hiding them, so neither the scene's darkness nor the world clock lights them again until the button is pressed again. Lights that were already hidden stay hidden.
