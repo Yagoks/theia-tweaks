@@ -169,5 +169,13 @@ The Theia_Frenzied_Madness macro keeps one "Frenzied Madness (n/5)" effect per c
 
 Chris's Premades refuses to cast Find Familiar while the caster already has a familiar, and it only says so in CAT's log. The spell also stays blocked if the familiar's token was deleted by hand. Casting it again now asks to confirm. On Yes, the old familiar is dismissed through CAT and the spell goes on as usual, so a new familiar (or a new form) can be picked. On No, nothing changes.
 
+## Monk strikes in the Optional Bonus dialog
+
+Empowered Strikes (Force) and Draconic Strike (acid, cold, fire, lightning or poison) only change an Unarmed Strike's damage type. Chris's Premades asks for each in its own dialog, one after the other. With the items pointing at the `theiaMonkStrike` macro (`flags.cat.macros.roll`), both are entries of the Optional Bonus damage dialog instead: Empowered Strikes shows a Force tag, Draconic Strike a damage type picker, and the picked type replaces the roll's type.
+
+## Monk movement trail
+
+Chris's Premades makes Step of the Wind and Patient Defense pick the whole path at once. With its `movementAnimation` macro removed from those activities, using one gives the monk a marker effect until the end of the turn, and every move made while it lasts plays the dash trail. The monk moves normally and can stop anywhere, and Wings Unfurled is offered when Step of the Wind is used, before moving.
+
 ## Install
 Manifest URL: `https://github.com/Yagoks/theia-tweaks/releases/latest/download/module.json`

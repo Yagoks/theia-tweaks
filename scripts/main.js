@@ -1403,3 +1403,119 @@ Hooks.once("ready", () => {
     return wrapped(...args);
   }, "MIXED");
 });
+
+/* -------------------------------------------- */
+/*  Monk strikes in the Optional Bonus dialog   */
+/* -------------------------------------------- */
+// Empowered Strikes (Force) and Draconic Strike (acid, cold, fire, lightning, poison) only change an Unarmed
+// Strike's damage type. Chris's Premades asks for each in its own dialog, one after the other. This CAT macro
+// offers both as entries of the "Optional Bonus" damage dialog instead; the picked type replaces the roll's type.
+// The items point at it with flags.cat.macros.roll = [{ source: "theia-tweaks", identifier: "theiaMonkStrike" }].
+const MONK_STRIKE = "theiaMonkStrike";
+const MONK_STRIKE_TYPES = {
+  "empowered-strikes": ["force"],
+  "draconic-strike": ["acid", "cold", "fire", "lightning", "poison"]
+};
+
+async function monkStrikeOffer({ document: item, workflow }) {
+  const types = MONK_STRIKE_TYPES[item?.system?.identifier];
+  if (!types || (workflow.item?.system?.identifier !== "unarmed-strike")) return;
+  if (!(workflow.hitTargets?.size ?? workflow.hitTargets?.count)) return;
+  return new cat.lib.DamageBonus(item, { formula: "0", optional: true, type: types }).withOnUse(async ({ workflow: wf, bonus }) => {
+    wf[MONK_STRIKE] = bonus?.damageType ?? types[0];
+  });
+}
+
+async function monkStrikeConvert({ workflow }) {
+  const type = workflow[MONK_STRIKE];
+  if (!type) return;
+  workflow[MONK_STRIKE] = null;
+  const rolls = await Promise.all(workflow.damageRolls.map(r => cat.utils.rollUtils.getChangedDamageRoll(r, type)));
+  await workflow.setDamageRolls(rolls);
+}
+
+Hooks.once("setup", () => {
+  if (!game.modules.get("cat")?.active || !globalThis.cat?.api?.registerFnMacro) return;
+  cat.api.registerFnMacro({
+    source: MODULE_ID, identifier: MONK_STRIKE, rules: "all",
+    roll: [
+      { pass: "actorOptionalBonusDamage", macro: monkStrikeOffer, priority: 250 },
+      { pass: "actorDamageRollComplete", macro: monkStrikeConvert, priority: 500 }
+    ]
+  });
+});
+
+// The dialog tags a formula-0 bonus "Rider"; show the damage type instead (single type) or nothing (type picker).
+Hooks.on("renderApplicationV2", (app, element) => {
+  if (!String(app.id ?? "").startsWith("cat-dialog-app")) return;
+  const root = element ?? app.element;
+  for (const span of root?.querySelectorAll?.("label > span") ?? []) {
+    const name = span.textContent.trim();
+    const types = (name === "Empowered Strikes") ? MONK_STRIKE_TYPES["empowered-strikes"]
+      : (name === "Draconic Strike") ? MONK_STRIKE_TYPES["draconic-strike"] : null;
+    if (!types) continue;
+    const tag = span.closest(".form-group")?.querySelector(".tags .cat-combobox-tag#formula");
+    if (!tag || (tag.dataset.tooltip !== "CAT.OptionalBonus.Rider.Hint")) continue;
+    if (types.length > 1) { tag.remove(); continue; }
+    const config = CONFIG.DND5E.damageTypes[types[0]];
+    tag.dataset.tooltip = config.label;
+    tag.style.display = "inline-flex";
+    tag.style.alignItems = "center";
+    tag.style.gap = "0.25em";
+    tag.style.whiteSpace = "nowrap";
+    tag.innerHTML = `<img src="${config.icon}" alt="" style="height:1.1em;width:1.1em;flex:none;border:none;margin:0;"><span>${config.label}</span>`;
+  }
+});
+
+/* -------------------------------------------- */
+/*  Monk movement: Step of the Wind trail       */
+/* -------------------------------------------- */
+// Chris's Premades makes Step of the Wind / Patient Defense pick the whole path at once. Instead (with its
+// movementAnimation macro removed from those activities), using one marks the monk until the end of the turn,
+// and every move made while marked plays the dash trail, so the monk moves normally and can stop anywhere.
+const MONK_MOVE_ACTIVITIES = new Set([
+  "step-of-the-wind-dash", "step-of-the-wind-dash-disengage", "step-of-the-wind-disengage",
+  "patient-defense-disengage", "patient-defense-disengage-dodge"
+]);
+
+Hooks.on("midi-qol.RollComplete", async workflow => {
+  const activity = workflow?.activity;
+  const actor = workflow?.actor;
+  if (!actor?.isOwner || !MONK_MOVE_ACTIVITIES.has(activity?.identifier)) return;
+  const old = actor.effects.filter(e => e.getFlag(MODULE_ID, "monkMovement"));
+  if (old.length) await actor.deleteEmbeddedDocuments("ActiveEffect", old.map(e => e.id));
+  await actor.createEmbeddedDocuments("ActiveEffect", [{
+    name: activity.name.replace(/\s*\(.*\)\s*$/, ""),
+    img: workflow.item?.img,
+    origin: workflow.item?.uuid,
+    duration: { value: 6, units: "seconds", expiry: "turnEnd" },
+    flags: { [MODULE_ID]: { monkMovement: true } }
+  }]);
+});
+
+function playMonkTrail(tokenDoc, from, to) {
+  const size = tokenDoc.parent?.grid?.size ?? canvas.grid.size;
+  const half = { x: (tokenDoc.width * size) / 2, y: (tokenDoc.height * size) / 2 };
+  const a = { x: from.x + half.x, y: from.y + half.y };
+  const b = { x: to.x + half.x, y: to.y + half.y };
+  if ((a.x === b.x) && (a.y === b.y)) return;
+  const grey = { saturate: -1, brightness: 0 };
+  new Sequence({ moduleName: MODULE_ID })
+    .effect().file("animated-spell-effects-cartoon.smoke.01").atLocation(a).rotateTowards(b)
+      .size(size * 1.75 * tokenDoc.width).belowTokens().opacity(0.65).filter("ColorMatrix", grey).spriteRotation(-90)
+    .effect().file("jb2a.energy_strands.range.standard.grey").atLocation(a).stretchTo(b).belowTokens()
+      .opacity(0.5).repeats(3, 50, 50).filter("ColorMatrix", grey).randomizeMirrorY().fadeOut(200)
+    .effect().file("animated-spell-effects-cartoon.magic.mind sliver").delay(50).atLocation(a).stretchTo(b)
+      .belowTokens().filter("ColorMatrix", { saturate: -1 }).randomizeMirrorY().fadeOut(200)
+    .effect().file("jb2a.smoke.puff.side.dark_black.4").delay(250).atLocation(b).rotateTowards(a)
+      .size(size * 2 * tokenDoc.width).fadeOut(200).filter("ColorMatrix", grey).spriteRotation(180)
+    .play();
+}
+
+Hooks.on("moveToken", (tokenDoc, movement, operation, user) => {
+  if ((user?.id ?? user) !== game.user.id) return;
+  if (!globalThis.Sequence || !game.modules.get("sequencer")?.active) return;
+  if (!tokenDoc.actor?.effects.some(e => !e.disabled && e.getFlag(MODULE_ID, "monkMovement"))) return;
+  const points = [movement.origin, ...(movement.passed?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x));
+  for (let i = 1; i < points.length; i++) playMonkTrail(tokenDoc, points[i - 1], points[i]);
+});
