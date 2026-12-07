@@ -1528,26 +1528,45 @@ function applyTheiaRiderTags(root) {
   }
 }
 
+// Keep only the most recently ticked of the exclusive riders. The dialog re-renders after each change and restores
+// its own state, so this runs again after every DOM change and a moment after each change event.
+function enforceTheiaExclusiveRiders(root) {
+  const rows = theiaRiderRows(root);
+  const boxes = THEIA_EXCLUSIVE_RIDERS.map(n => [n, rows[n]?.querySelector(".form-fields > input[type=checkbox]")]).filter(([, b]) => b?.checked);
+  if (boxes.length < 2) return;
+  const keep = root.dataset.theiaLastRider;
+  if (!keep) return;
+  for (const [name, box] of boxes) if (name !== keep) box.click();
+}
+
+function renameTheiaDamageDialog(root) {
+  const rows = theiaRiderRows(root);
+  if (!THEIA_EXCLUSIVE_RIDERS.some(n => rows[n])) return;
+  const title = root.querySelector("header .title, .window-title");
+  if (title && (title.textContent !== "Damage Change")) title.textContent = "Damage Change";
+}
+
 Hooks.on("renderApplicationV2", (app, element) => {
   if (!String(app.id ?? "").startsWith("cat-dialog-app")) return;
   const root = element ?? app.element;
   if (!root) return;
-  applyTheiaRiderTags(root);
+  const refresh = () => { applyTheiaRiderTags(root); renameTheiaDamageDialog(root); enforceTheiaExclusiveRiders(root); };
+  refresh();
   if (root.dataset.theiaRiders) return;
   root.dataset.theiaRiders = "1";
-  new MutationObserver(() => applyTheiaRiderTags(root)).observe(root, { childList: true, subtree: true });
-  root.addEventListener("change", event => {
+  new MutationObserver(refresh).observe(root, { childList: true, subtree: true, characterData: true });
+  // Capture phase: the dialog stops these events before they bubble back up to its root.
+  const onToggle = event => {
     const box = event.target;
     if (!(box instanceof HTMLInputElement) || (box.type !== "checkbox") || !box.checked) return;
     const rows = theiaRiderRows(root);
     const mine = THEIA_EXCLUSIVE_RIDERS.find(n => rows[n]?.contains(box));
     if (!mine) return;
-    for (const other of THEIA_EXCLUSIVE_RIDERS) {
-      if (other === mine) continue;
-      const otherBox = rows[other]?.querySelector(".form-fields > input[type=checkbox]");
-      if (otherBox?.checked) otherBox.click();
-    }
-  });
+    root.dataset.theiaLastRider = mine;
+    for (const delay of [0, 100, 300]) setTimeout(() => enforceTheiaExclusiveRiders(root), delay);
+  };
+  root.addEventListener("change", onToggle, true);
+  root.addEventListener("click", onToggle, true);
 });
 
 /* -------------------------------------------- */
