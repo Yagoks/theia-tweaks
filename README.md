@@ -171,11 +171,13 @@ Chris's Premades refuses to cast Find Familiar while the caster already has a fa
 
 ## Monk strikes in the Optional Bonus dialog
 
-Empowered Strikes (Force) and Draconic Strike (acid, cold, fire, lightning or poison) only change an Unarmed Strike's damage type. Chris's Premades asks for each in its own dialog, one after the other. With the items pointing at the `theiaMonkStrike` macro (`flags.cat.macros.roll`), both are entries of the Optional Bonus damage dialog instead: Empowered Strikes shows a Force tag, Draconic Strike a damage type picker, and the picked type replaces the roll's type.
+Empowered Strikes (Force) and Draconic Strike (acid, cold, fire, lightning or poison) only change an Unarmed Strike's damage type. Chris's Premades asks for each in its own dialog, one after the other. With the items pointing at the `theiaMonkStrike` macro (`flags.cat.macros.roll`), both are entries of the Optional Bonus damage dialog instead: Empowered Strikes shows a Force tag, Draconic Strike a damage type picker, only one of the two can be ticked, and the picked type replaces the roll's type.
+
+Punch and Grab (`theiaPunchAndGrab`) is offered in the same dialog once per turn, on your turn, when an Unarmed Strike hits a Medium or smaller creature that isn't grappled yet. Ticking it uses the Unarmed Strike's Grapple activity for free once the attack is done.
 
 ## Monk movement trail
 
-Chris's Premades makes Step of the Wind and Patient Defense pick the whole path at once. With its `movementAnimation` macro removed from those activities, using one gives the monk a marker effect until the end of the turn, and every move made while it lasts plays the dash trail. The monk moves normally and can stop anywhere, and Wings Unfurled is offered when Step of the Wind is used, before moving.
+Chris's Premades makes Step of the Wind and Patient Defense pick the whole path at once. With its `movementAnimation` macro removed from those activities, using one gives the monk a marker effect that ends with the turn, and every move made while it lasts plays the dash trail. The monk moves normally and can stop anywhere, and Wings Unfurled is offered when Step of the Wind is used, before moving.
 
 ## Install
 Manifest URL: `https://github.com/Yagoks/theia-tweaks/releases/latest/download/module.json`
