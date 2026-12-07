@@ -1514,29 +1514,81 @@ async function usePunchAndGrab({ grapple, target, turnKey }, workflow) {
   await game.macros.getName("Theia_Grapple_Latch")?.execute({ grappler: workflow.token?.document ?? workflow.token, target });
 }
 
-async function askMonkOnHit(stun, grab) {
+// The player drags the features they want into the "Use, in this order" box (top to bottom = order); features left
+// in "Available" are not used. Clicking a card also moves it between the boxes. Returns the ordered keys, or null.
+async function askMonkOnHit(options) {
   const esc = foundry.utils.escapeHTML;
-  const row = (name, key, img, hint) => `<label style="display:flex;align-items:center;gap:0.5em;margin:0.3em 0;">
-      <img src="${img}" alt="" style="width:28px;height:28px;border:none;flex:none;">
-      <span style="flex:1;"><strong>${esc(name)}</strong><br><small>${esc(hint)}</small></span>
-      <input type="checkbox" name="${key}"></label>`;
-  const stunHint = `${stun.targets.map(t => t.name).join(", ")} makes a Constitution save (1 Focus Point).`;
-  const grabHint = `Grapple ${grab.target.name} too (once per turn).`;
-  const content = `<p>Your strike hit. Choose what to use and in which order.</p>
-    ${row(stun.feature.name, "stun", stun.feature.img, stunHint)}
-    ${row(grab.feature.name, "grab", grab.feature.img, grabHint)}
-    <div class="form-group"><label>Order</label><div class="form-fields"><select name="order">
-      <option value="stun">${esc(stun.feature.name)} first</option>
-      <option value="grab">${esc(grab.feature.name)} first</option>
-    </select></div></div>`;
+  const card = o => `<div class="theia-onhit-card" data-key="${o.key}"
+      style="display:flex;align-items:center;gap:0.5em;padding:0.35em 0.5em;margin:0.25em 0;border:1px solid var(--color-border-light-2, #777);border-radius:4px;background:rgba(0,0,0,0.25);cursor:grab;touch-action:none;user-select:none;">
+      <i class="fa-solid fa-grip-vertical" style="opacity:0.6;"></i>
+      <img src="${o.img}" alt="" style="width:26px;height:26px;border:none;flex:none;">
+      <span style="flex:1;"><strong>${esc(o.name)}</strong><br><small>${esc(o.hint)}</small></span>
+      <span class="theia-onhit-rank" style="font-weight:bold;min-width:1.2em;text-align:right;"></span></div>`;
+  const zone = (cls, label, hint, inner) => `<fieldset style="margin:0.4em 0;padding:0.4em;">
+      <legend>${label}</legend><div class="${cls}" style="min-height:56px;padding:0.2em;border:1px dashed var(--color-border-light-2, #777);border-radius:4px;">${inner}
+      <p class="theia-onhit-empty" style="margin:0.6em;text-align:center;opacity:0.6;font-size:0.9em;">${hint}</p></div></fieldset>`;
+  const content = zone("theia-onhit-use", "Use, in this order", "Drag features here (top runs first). Leave empty to use none.", "")
+    + zone("theia-onhit-available", "Available", "", options.map(card).join(""));
+
+  const refresh = root => {
+    for (const box of root.querySelectorAll(".theia-onhit-use, .theia-onhit-available")) {
+      const cards = [...box.querySelectorAll(".theia-onhit-card")];
+      box.querySelector(".theia-onhit-empty").style.display = cards.length ? "none" : "";
+      cards.forEach((c, i) => { c.querySelector(".theia-onhit-rank").textContent = box.classList.contains("theia-onhit-use") ? `${i + 1}` : ""; });
+    }
+  };
+  // Pointer-based dragging (works the same with any mouse or pen): the card follows the pointer between and within
+  // the boxes; a press without movement is a click, which moves the card to the other box.
+  const setup = (event, dialog) => {
+    const root = dialog.element;
+    const boxAt = (x, y) => document.elementFromPoint(x, y)?.closest?.(".theia-onhit-use, .theia-onhit-available");
+    const place = (card, box, y) => {
+      const after = [...box.querySelectorAll(".theia-onhit-card")].filter(c => c !== card)
+        .find(c => y < c.getBoundingClientRect().top + (c.offsetHeight / 2));
+      box.insertBefore(card, after ?? box.querySelector(".theia-onhit-empty"));
+      refresh(root);
+    };
+    root.querySelectorAll(".theia-onhit-card").forEach(card => {
+      card.addEventListener("pointerdown", down => {
+        if (down.button !== 0) return;
+        down.preventDefault();
+        let moved = false;
+        const move = ev => {
+          if (!moved && (Math.hypot(ev.clientX - down.clientX, ev.clientY - down.clientY) < 5)) return;
+          if (!moved) { moved = true; card.style.opacity = "0.6"; card.style.cursor = "grabbing"; }
+          card.style.pointerEvents = "none";
+          const box = boxAt(ev.clientX, ev.clientY);
+          card.style.pointerEvents = "";
+          if (box) place(card, box, ev.clientY);
+        };
+        const up = ev => {
+          document.removeEventListener("pointermove", move, true);
+          document.removeEventListener("pointerup", up, true);
+          document.removeEventListener("pointercancel", up, true);
+          if (moved && ev?.clientY !== undefined) move(ev);
+          card.style.opacity = ""; card.style.cursor = "grab";
+          if (!moved) {
+            const target = card.closest(".theia-onhit-use") ? root.querySelector(".theia-onhit-available") : root.querySelector(".theia-onhit-use");
+            target.insertBefore(card, target.querySelector(".theia-onhit-empty"));
+          }
+          refresh(root);
+        };
+        document.addEventListener("pointermove", move, true);
+        document.addEventListener("pointerup", up, true);
+        document.addEventListener("pointercancel", up, true);
+      });
+    });
+    refresh(root);
+  };
   return foundry.applications.api.DialogV2.wait({
     window: { title: "On Hit", icon: "fa-solid fa-hand-fist" },
-    position: { width: 380 },
+    position: { width: 400 },
     content,
+    render: setup,
     buttons: [
+      { action: "cancel", label: "Cancel", icon: "fa-solid fa-xmark", callback: () => [] },
       { action: "ok", label: "Confirm", icon: "fa-solid fa-check", default: true,
-        callback: (event, button) => ({ stun: button.form.elements.stun.checked, grab: button.form.elements.grab.checked, order: button.form.elements.order.value }) },
-      { action: "none", label: "Neither", icon: "fa-solid fa-xmark", callback: () => ({ stun: false, grab: false }) }
+        callback: (event, button, dialog) => [...(dialog.element ?? button.form).querySelectorAll(".theia-onhit-use .theia-onhit-card")].map(c => c.dataset.key) }
     ],
     rejectClose: false
   });
@@ -1550,15 +1602,18 @@ Hooks.on("midi-qol.RollComplete", async workflow => {
   const grab = punchAndGrabOption(workflow, actor);
   if (!stun && !grab) return;
   const confirm = cat.utils.dialogUtils.confirm;
-  let choice;
-  if (stun && grab) choice = await askMonkOnHit(stun, grab);
-  else if (stun) choice = { stun: await cat.utils.dialogUtils.confirmUseItem(stun.feature) };
-  else choice = { grab: await confirm(grab.feature.name, `Grapple ${foundry.utils.escapeHTML(grab.target.name)} too? Once per turn; the target makes the Grapple saving throw.`) };
-  if (!choice) return;
-  const steps = (choice.order === "grab") ? ["grab", "stun"] : ["stun", "grab"];
-  for (const step of steps) {
-    if ((step === "stun") && choice.stun && stun) await useStunningStrike(stun);
-    if ((step === "grab") && choice.grab && grab) await usePunchAndGrab(grab, workflow);
+  let order;
+  if (stun && grab) {
+    order = await askMonkOnHit([
+      { key: "stun", name: stun.feature.name, img: stun.feature.img, hint: `${stun.targets.map(t => t.name).join(", ")} makes a Constitution save (1 Focus Point).` },
+      { key: "grab", name: grab.feature.name, img: grab.feature.img, hint: `Grapple ${grab.target.name} too (once per turn).` }
+    ]);
+  }
+  else if (stun) order = (await cat.utils.dialogUtils.confirmUseItem(stun.feature)) ? ["stun"] : [];
+  else order = (await confirm(grab.feature.name, `Grapple ${foundry.utils.escapeHTML(grab.target.name)} too? Once per turn; the target makes the Grapple saving throw.`)) ? ["grab"] : [];
+  for (const step of order ?? []) {
+    if ((step === "stun") && stun) await useStunningStrike(stun);
+    if ((step === "grab") && grab) await usePunchAndGrab(grab, workflow);
   }
 });
 
