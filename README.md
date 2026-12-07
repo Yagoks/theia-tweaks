@@ -130,11 +130,9 @@ While an area is being placed, Ctrl + mouse wheel turns it 5° at a time and Shi
 
 Mass Edit also replaces region dragging, so dragging a placed area's shape handles (a cone's length or angle, a line's width) moved the whole area, and only the GM could drag. Dragging a handle edits the shape again, as in Foundry, and the area's owner can drag it.
 
-## Dragging grappled creatures (Foundry 14)
+## Grapples last until released (Foundry 14)
 
-Coven's Automation Toolkit (Chris's Premades 2) ends a grapple when the grappled creature is teleported or forced out of reach, but a grappler walking away left it behind. When a grappler moves without teleporting, the creatures it grapples move with it by the same offset, keeping their place beside it on the grid. The active GM moves them, so it also works when a player moves the grappler. Speed isn't halved.
-
-The toolkit gives its two grapple effects ("Grappling X" and "Grappled by Y") the image of the item used to grapple, usually the unarmed-strike fist, which other effects also use. Both get dnd5e's Grappled condition icon instead.
+A grapple lasts until the grappler lets go, the target escapes, or the grappler is incapacitated or drops to 0 HP. Coven's Automation Toolkit also ends a grapple whenever either creature finishes a move out of reach, and its drag can leave the target behind or on the grappler's square. So a grapple effect removed right after either creature moved (without teleporting) is kept; after the grappler moves, a target left out of reach or on its square goes to the square next to it, on the side it came from; and moving a grappled creature out of its grappler's reach is refused. To let go, use a utility activity with identifier `release-grapple` (Punch and Grab's "Release Grapple"), which deletes the grapple with `{ theiaRelease: true }`.
 
 ## Effect durations with Seasons & Stars (Foundry 14)
 
