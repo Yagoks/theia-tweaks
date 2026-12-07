@@ -225,19 +225,98 @@ Hooks.once("setup", () => {
 /* -------------------------------------------- */
 
 /**
- * Coven's Automation Toolkit (Chris's Premades 2) ends a grapple when the grappled creature is teleported or forced out
- * of reach, but a grappler walking away left it behind. When a grappler moves without teleporting, the creatures it
- * grapples move with it by the same offset, so they keep their place beside it on the grid. The active GM moves them.
+ * Grapples last until the grappler lets go (or the target escapes, or the grappler is incapacitated or drops to 0 HP).
+ * Coven's Automation Toolkit also ends a grapple whenever either creature finishes a move out of reach, and its own
+ * drag leaves the target on the grappler's starting square when the grappler moves more than one square in one go.
+ * - A grapple effect removed right after either creature moved (without teleporting) is kept.
+ * - After the grappler moves, a target left out of reach or on the grappler's own square is put on the square next to it,
+ *   on the side the grappler came from.
+ * - Moving a grappled creature out of its grappler's reach is refused (release the grapple first).
+ * - Releasing: delete the grapple effect with { theiaRelease: true } (Punch and Grab's "Release Grapple" activity).
  */
-Hooks.on("moveToken", (document, movement) => {
+const GRAPPLE_IDS = ["grappleSource", "grappleTarget"];
+const recentMoves = new Map(); // token id -> time of the last non-teleport move
+
+function grapplePartners(tokenDoc) {
+  const scene = tokenDoc?.parent;
+  if (!scene) return [];
+  const out = [];
+  for (const e of tokenDoc.actor?.effects ?? []) {
+    const id = e.flags?.cat?.identifier;
+    if (!GRAPPLE_IDS.includes(id)) continue;
+    const other = scene.tokens.get(e.flags.cat.grapple?.tokenId);
+    if (other) out.push({ effect: e, other, role: id === "grappleSource" ? "grappler" : "grappled", reach: e.flags.cat.grapple?.reach ?? 5 });
+  }
+  return out;
+}
+
+function withinGrappleReach(a, b, reach, posA) {
+  const size = a.parent.grid.size;
+  const ax = posA?.x ?? a.x, ay = posA?.y ?? a.y;
+  // Gap in grid squares between the two footprints (0 = adjacent or overlapping).
+  const gapX = Math.max(0, Math.max(b.x - (ax + (a.width * size)), ax - (b.x + (b.width * size)))) / size;
+  const gapY = Math.max(0, Math.max(b.y - (ay + (a.height * size)), ay - (b.y + (b.height * size)))) / size;
+  return Math.max(gapX, gapY) * a.parent.grid.distance <= reach - (a.parent.grid.distance);
+}
+
+Hooks.on("preUpdateToken", (tokenDoc, changes, options) => {
+  if (!("x" in changes) && !("y" in changes)) return;
+  if (options.teleport || options.theiaGrappleDrag) return;
+  recentMoves.set(tokenDoc.id, Date.now());
+  for (const { other, role, reach } of grapplePartners(tokenDoc)) {
+    if (role !== "grappled") continue;
+    const pos = { x: changes.x ?? tokenDoc.x, y: changes.y ?? tokenDoc.y };
+    if (withinGrappleReach(tokenDoc, other, reach, pos)) continue;
+    ui.notifications.warn(`${tokenDoc.name} is grappled by ${other.name}. Release the grapple first.`);
+    return false;
+  }
+});
+
+Hooks.on("preDeleteActiveEffect", (effect, options) => {
+  if (!GRAPPLE_IDS.includes(effect.flags?.cat?.identifier) || options.theiaRelease) return;
+  const actor = effect.parent;
+  if (!(actor instanceof Actor)) return;
+  const mine = actor.getActiveTokens(false, true)[0];
+  const other = mine?.parent?.tokens.get(effect.flags.cat.grapple?.tokenId);
+  if (!mine || !other) return;
+  const grappler = effect.flags.cat.identifier === "grappleSource" ? actor : other.actor;
+  if ((grappler?.system.attributes?.hp?.value ?? 1) <= 0 || grappler?.statuses?.has("incapacitated")) return;
+  const now = Date.now();
+  const moved = [mine.id, other.id].some(id => (now - (recentMoves.get(id) ?? 0)) < 4000);
+  if (moved) return false;
+});
+
+Hooks.on("moveToken", (tokenDoc, movement) => {
   if (game.release.generation < 14 || !game.users.activeGM?.isSelf) return;
-  const dx = movement.destination.x - movement.origin.x;
-  const dy = movement.destination.y - movement.origin.y;
-  if (!dx && !dy) return;
-  if (CONFIG.Token.movement.actions[movement.destination.action]?.teleport) return;
-  const grappled = document.parent.tokens.filter(t => t.id !== document.id && t.actor?.effects.some(e =>
-    e.flags?.cat?.identifier === "grappleTarget" && e.flags.cat.grapple?.tokenId === document.id));
-  for (const token of grappled) token.update({ x: token.x + dx, y: token.y + dy });
+  if (CONFIG.Token.movement.actions[movement.destination?.action]?.teleport) return;
+  const dest = movement.destination, origin = movement.origin;
+  if (!dest || !origin || ((dest.x === origin.x) && (dest.y === origin.y))) return;
+  const targets = grapplePartners(tokenDoc).filter(p => p.role === "grappler");
+  if (!targets.length) return;
+  setTimeout(async () => {
+    const size = tokenDoc.parent.grid.size;
+    const sx = Math.sign(origin.x - dest.x), sy = Math.sign(origin.y - dest.y);
+    for (const { other, reach } of targets) {
+      const target = tokenDoc.parent.tokens.get(other.id);
+      if (!target) continue;
+      const overlaps = (target.x < tokenDoc.x + (tokenDoc.width * size)) && (tokenDoc.x < target.x + (target.width * size))
+        && (target.y < tokenDoc.y + (tokenDoc.height * size)) && (tokenDoc.y < target.y + (target.height * size));
+      if (!overlaps && withinGrappleReach(target, tokenDoc, reach)) continue;
+      const stepX = (sx || ((sy) ? 0 : -1)), stepY = sy;
+      const x = dest.x + (stepX < 0 ? -target.width * size : stepX > 0 ? tokenDoc.width * size : 0);
+      const y = dest.y + (stepY < 0 ? -target.height * size : stepY > 0 ? tokenDoc.height * size : 0);
+      await target.update({ x, y }, { theiaGrappleDrag: true });
+    }
+  }, 1000);
+});
+
+// Punch and Grab's "Release Grapple" activity (identifier "release-grapple") lets go of everything this creature grapples.
+Hooks.on("midi-qol.RollComplete", async workflow => {
+  if (workflow?.activity?.identifier !== "release-grapple") return;
+  const actor = workflow.actor;
+  const own = actor.effects.filter(e => e.flags?.cat?.identifier === "grappleSource");
+  if (!own.length) return ui.notifications.info(`${actor.name} isn't grappling anyone.`);
+  for (const e of own) await e.delete({ theiaRelease: true });
 });
 
 /**
