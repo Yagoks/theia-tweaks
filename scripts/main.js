@@ -1445,39 +1445,121 @@ Hooks.once("setup", () => {
   });
 });
 
-// Punch and Grab: once per turn, when an Unarmed Strike hits a Medium or smaller creature on your turn, it can
-// also grapple it (the Unarmed Strike's Grapple activity, free). Asked once the attack's workflow is complete, so it
-// comes after Stunning Strike's prompt. The feature is found by its identifier "punch-and-grab".
+// Monk "On Hit": Stunning Strike and Punch and Grab happen at the same time after a hit, so the player picks which
+// to use and in what order. This replaces Chris's Premades' Stunning Strike prompt (its macro is removed from the
+// feature's activity, flags.cat.macros.roll = []); the save and the effects for a successful save follow CPR's macro.
+// Both are asked once the attack's workflow is complete. Punch and Grab is found by identifier "punch-and-grab".
 const PUNCH_AND_GRAB_SIZES = ["tiny", "sm", "med"];
 
-function punchAndGrabTurnKey() {
+function monkTurnKey() {
   const combat = game.combat;
   return combat?.started ? `${combat.id}-${combat.round}-${combat.turn}` : null;
 }
 
-Hooks.on("midi-qol.RollComplete", async workflow => {
-  if ((workflow?.item?.system?.identifier !== "unarmed-strike") || (workflow.activity?.type !== "attack")) return;
-  const actor = workflow.actor;
-  const feature = actor?.items.find(i => i.system.identifier === "punch-and-grab");
-  if (!feature || !actor.isOwner) return;
+function stunningStrikeOption(workflow, actor) {
+  const feature = actor.items.find(i => i.system.identifier === "stunning-strike");
+  const activity = feature?.system.activities.find(a => a.type === "save");
+  if (!activity || (activity.flags?.cat?.macros?.roll?.length)) return null; // still on CPR's own prompt
+  if (!feature.system.uses?.value || (workflow.item?.uuid === feature.uuid)) return null;
+  if (!["weapon", "unarmed"].includes(workflow.activity?.attack?.type?.classification)) return null;
+  const focus = actor.items.find(i => i.system.identifier === "monks-focus");
+  if (!focus?.system.uses?.value) return null;
+  const item = workflow.item;
+  const type = item.system.type?.value;
+  const unarmed = (type === "unarmed") || (item.system.identifier === "unarmed-strike");
+  if (!unarmed && (type === "natural")) return null;
+  if (["martialM", "martialR"].includes(type) && !item.system.properties?.has("lgt")) return null;
+  const targets = [...(workflow.hitTargets ?? [])].map(t => t.document ?? t).filter(t => t.actor
+    && (t.actor.system.attributes.hp.value > 0)
+    && !t.actor.effects.some(e => e.flags?.cat?.identifier === "stunning-strike"));
+  if (!targets.length) return null;
+  return { feature, activity, targets };
+}
+
+function punchAndGrabOption(workflow, actor) {
+  if ((workflow.item?.system?.identifier !== "unarmed-strike") || (workflow.activity?.type !== "attack")) return null;
+  const feature = actor.items.find(i => i.system.identifier === "punch-and-grab");
+  if (!feature) return null;
   const hits = [...(workflow.hitTargets ?? [])];
-  if (hits.length !== 1) return;
+  if (hits.length !== 1) return null;
   const target = hits[0].document ?? hits[0];
-  if (!PUNCH_AND_GRAB_SIZES.includes(target.actor?.system.traits?.size) || target.actor?.statuses?.has("grappled")) return;
+  if (!PUNCH_AND_GRAB_SIZES.includes(target.actor?.system.traits?.size) || target.actor?.statuses?.has("grappled")) return null;
   const combat = game.combat;
-  if (combat?.started && (combat.combatant?.actor?.id !== actor.id)) return;
-  const turnKey = punchAndGrabTurnKey();
-  if (turnKey && (actor.getFlag(MODULE_ID, "punchAndGrab") === turnKey)) return;
+  if (combat?.started && (combat.combatant?.actor?.id !== actor.id)) return null;
+  const turnKey = monkTurnKey();
+  if (turnKey && (actor.getFlag(MODULE_ID, "punchAndGrab") === turnKey)) return null;
   const grapple = workflow.item.system.activities.find(a => /grapple/i.test(a.name));
-  if (!grapple) return;
-  const content = `Grapple ${foundry.utils.escapeHTML(target.name)} too? Once per turn; the target makes the Grapple saving throw.`;
-  const confirm = globalThis.cat?.utils?.dialogUtils?.confirm;
-  const yes = confirm ? await confirm(feature.name, content)
-    : await foundry.applications.api.DialogV2.confirm({ window: { title: feature.name }, content: `<p>${content}</p>`, rejectClose: false });
-  if (!yes) return;
-  if (turnKey) await actor.setFlag(MODULE_ID, "punchAndGrab", turnKey);
+  if (!grapple) return null;
+  return { feature, grapple, target, turnKey };
+}
+
+async function useStunningStrike({ feature, activity, targets }) {
+  const result = await cat.utils.workflowUtils.syntheticActivityRoll(activity, targets);
+  const saved = result?.saves?.documents ?? [...(result?.saves ?? [])].map(t => t.document ?? t);
+  if (!saved?.length) return;
+  const effects = feature.effects.filter(e => !activity.effects.some(a => a._id === e.id)).map(e => {
+    const data = e.toObject();
+    foundry.utils.setProperty(data, "flags.dae.activity", activity.uuid);
+    data.origin = e.uuid;
+    data.duration = { expiry: "sourceStart", units: "rounds", value: 1 };
+    return data;
+  });
+  if (!effects.length) return;
+  await Promise.all(saved.map(t => t.actor ? cat.utils.effectUtils.createEffects(t.actor, effects) : null));
+}
+
+async function usePunchAndGrab({ grapple, target, turnKey }, workflow) {
+  if (turnKey) await workflow.actor.setFlag(MODULE_ID, "punchAndGrab", turnKey);
   await MidiQOL.completeActivityUse(grapple, { consume: false, midiOptions: { targetUuids: [target.uuid], workflowOptions: { autoRollDamage: "always" } } }, { configure: false }, {});
   await game.macros.getName("Theia_Grapple_Latch")?.execute({ grappler: workflow.token?.document ?? workflow.token, target });
+}
+
+async function askMonkOnHit(stun, grab) {
+  const esc = foundry.utils.escapeHTML;
+  const row = (name, key, img, hint) => `<label style="display:flex;align-items:center;gap:0.5em;margin:0.3em 0;">
+      <img src="${img}" alt="" style="width:28px;height:28px;border:none;flex:none;">
+      <span style="flex:1;"><strong>${esc(name)}</strong><br><small>${esc(hint)}</small></span>
+      <input type="checkbox" name="${key}"></label>`;
+  const stunHint = `${stun.targets.map(t => t.name).join(", ")} makes a Constitution save (1 Focus Point).`;
+  const grabHint = `Grapple ${grab.target.name} too (once per turn).`;
+  const content = `<p>Your strike hit. Choose what to use and in which order.</p>
+    ${row(stun.feature.name, "stun", stun.feature.img, stunHint)}
+    ${row(grab.feature.name, "grab", grab.feature.img, grabHint)}
+    <div class="form-group"><label>Order</label><div class="form-fields"><select name="order">
+      <option value="stun">${esc(stun.feature.name)} first</option>
+      <option value="grab">${esc(grab.feature.name)} first</option>
+    </select></div></div>`;
+  return foundry.applications.api.DialogV2.wait({
+    window: { title: "On Hit", icon: "fa-solid fa-hand-fist" },
+    position: { width: 380 },
+    content,
+    buttons: [
+      { action: "ok", label: "Confirm", icon: "fa-solid fa-check", default: true,
+        callback: (event, button) => ({ stun: button.form.elements.stun.checked, grab: button.form.elements.grab.checked, order: button.form.elements.order.value }) },
+      { action: "none", label: "Neither", icon: "fa-solid fa-xmark", callback: () => ({ stun: false, grab: false }) }
+    ],
+    rejectClose: false
+  });
+}
+
+Hooks.on("midi-qol.RollComplete", async workflow => {
+  const actor = workflow?.actor;
+  if (!actor?.isOwner || !(workflow.hitTargets?.size ?? workflow.hitTargets?.count)) return;
+  if (!globalThis.cat?.utils?.workflowUtils) return;
+  const stun = stunningStrikeOption(workflow, actor);
+  const grab = punchAndGrabOption(workflow, actor);
+  if (!stun && !grab) return;
+  const confirm = cat.utils.dialogUtils.confirm;
+  let choice;
+  if (stun && grab) choice = await askMonkOnHit(stun, grab);
+  else if (stun) choice = { stun: await cat.utils.dialogUtils.confirmUseItem(stun.feature) };
+  else choice = { grab: await confirm(grab.feature.name, `Grapple ${foundry.utils.escapeHTML(grab.target.name)} too? Once per turn; the target makes the Grapple saving throw.`) };
+  if (!choice) return;
+  const steps = (choice.order === "grab") ? ["grab", "stun"] : ["stun", "grab"];
+  for (const step of steps) {
+    if ((step === "stun") && choice.stun && stun) await useStunningStrike(stun);
+    if ((step === "grab") && choice.grab && grab) await usePunchAndGrab(grab, workflow);
+  }
 });
 
 // The dialog tags a formula-0 bonus "Rider". Show what our riders do instead, keep it through the dialog's partial
