@@ -291,36 +291,65 @@ Hooks.once("init", () => {
 });
 
 /* -------------------------------------------- */
-/*  Features tab: Actions and Gems sections     */
+/*  Features tab: sections, order and collapse  */
 /* -------------------------------------------- */
 
 /**
  * The dnd5e character sheet groups features by class, species, background and "Other Features". Two more sections
- * are added after them, in both grouping modes (by origin and by active/passive):
+ * are added, in both grouping modes (by origin and by active/passive):
+ * - Item Features: features that come from an item, such as a socketed gem (Matron's Grave-Sign);
  * - Actions: the standard actions every character gets (Dash, Dodge, Help…), recognized by identifier when they
- *   aren't granted by a class, species or background;
- * - Gems: features that come from a socketed gem (Matron's Grave-Sign).
- * Any item can be moved to one of them with the flag `flags.theia-tweaks.section` = "actions" or "gems", or kept
- * where dnd5e puts it with "none".
+ *   aren't granted by a class, species or background.
+ * Any item can be moved to one of them with the flag `flags.theia-tweaks.section` = "items" (or "gems") or
+ * "actions", or kept where dnd5e puts it with "none".
+ *
+ * Section order: Class Features, Species, Background, Other, Item Features, Actions by default. Each user can drag a
+ * section's title onto another section to reorder them (flags.theia-tweaks.featureSectionOrder) and click the caret
+ * to collapse or expand a section (flags.theia-tweaks.featureSectionCollapsed). The order is applied to the sheet's
+ * section data before it renders, so it holds every time the sheet opens.
  */
 const THEIA_FEATURE_SECTIONS = {
-  actions: { label: "Actions", order: 3100 },
-  gems: { label: "Gems", order: 3200 }
+  items: { label: "Item Features" },
+  actions: { label: "Actions" }
 };
+const SECTION_ALIASES = { gems: "items" };
 const STANDARD_ACTIONS = new Set([
   "attack", "check-cover", "dash", "disengage", "dodge", "fall", "grapple", "help", "hide", "improvise", "influence",
   "jump", "knock-out", "long-jump", "magic", "mount", "ready", "search", "shove", "squeeze", "stabilize", "study",
   "suffocation", "underwater", "utilize"
 ]);
+const SECTION_ORDER_FLAG = "featureSectionOrder";
+const SECTION_COLLAPSE_FLAG = "featureSectionCollapsed";
+const SECTION_DRAG_TYPE = "text/theia-section";
 
 function theiaFeatureSection(item) {
-  const flag = item.getFlag?.(MODULE_ID, "section");
+  let flag = item.getFlag?.(MODULE_ID, "section");
   if (flag === "none") return null;
+  flag = SECTION_ALIASES[flag] ?? flag;
   if (flag in THEIA_FEATURE_SECTIONS) return flag;
   if ((item.type === "feat") && !item.system.advancementRootItem && STANDARD_ACTIONS.has(item.system.identifier)) {
     return "actions";
   }
   return null;
+}
+
+/** Default rank of a section id: classes first (as dnd5e orders them), then species, background, other, ours. */
+function defaultSectionRank(section, index) {
+  const fixed = { active: 0, passive: 1, species: 1000, background: 2000, other: 3000, "theia-items": 4000,
+    "theia-actions": 5000 };
+  return fixed[section.id] ?? (100 + index);
+}
+
+function sortFeatureSections(sections) {
+  const saved = (game.user.getFlag(MODULE_ID, SECTION_ORDER_FLAG) ?? []).map(k => (k === "theia-gems" ? "theia-items" : k));
+  // Default order first; then the sections the user placed take the slots they hold, in the saved order.
+  const byDefault = sections.map((section, index) => ({ section, rank: defaultSectionRank(section, index) }))
+    .sort((a, b) => a.rank - b.rank).map(r => r.section);
+  const placed = byDefault.filter(s => saved.includes(s.id)).sort((a, b) => saved.indexOf(a.id) - saved.indexOf(b.id));
+  let next = 0;
+  const result = byDefault.map(s => (saved.includes(s.id) ? placed[next++] : s));
+  result.forEach((s, i) => (s.order = (i + 1) * 10));
+  return result;
 }
 
 Hooks.once("init", () => {
@@ -338,20 +367,13 @@ Hooks.once("init", () => {
     if (!Inventory || !Array.isArray(context.sections)) return result;
     const columns = context.sections[0]?.columns
       ?? Inventory.mapColumns([{ id: "uses", order: 200 }, "recovery", "controls"]);
-    const extra = Object.entries(THEIA_FEATURE_SECTIONS).map(([id, { label, order }]) => ({
-      columns, id: `theia-${id}`, label, order, groups: { origin: `theia-${id}`, activation: `theia-${id}` }
+    const extra = Object.entries(THEIA_FEATURE_SECTIONS).map(([id, { label }]) => ({
+      columns, id: `theia-${id}`, label, order: 0, groups: { origin: `theia-${id}`, activation: `theia-${id}` }
     }));
-    context.sections = [...context.sections, ...Inventory.prepareSections(extra)];
+    context.sections = sortFeatureSections([...context.sections, ...Inventory.prepareSections(extra)]);
     return result;
   }, "WRAPPER");
 });
-
-/**
- * Each user can reorder the Features tab sections by dragging a section's title onto another section. The order is
- * kept per user (flags.theia-tweaks.featureSectionOrder), for every character sheet and both grouping modes.
- */
-const SECTION_ORDER_FLAG = "featureSectionOrder";
-const SECTION_DRAG_TYPE = "text/theia-section";
 
 function featureSectionKey(section) {
   return section.dataset.groupOrigin ?? section.dataset.groupActivation ?? null;
@@ -362,20 +384,29 @@ function featureSections(root) {
   return tab ? [...tab.querySelectorAll(".items-section")].filter(s => featureSectionKey(s)) : [];
 }
 
+/** Reorders the rendered sections too, in case the sheet re-sorted them after the data was prepared. */
 function applyFeatureSectionOrder(root) {
   const sections = featureSections(root);
   const parent = sections[0]?.parentElement;
   if (!parent) return;
-  const saved = game.user.getFlag(MODULE_ID, SECTION_ORDER_FLAG) ?? [];
-  if (!saved.length) return;
-  const rank = s => {
-    const i = saved.indexOf(featureSectionKey(s));
-    return i === -1 ? saved.length + sections.indexOf(s) : i;
-  };
-  for (const section of [...sections].sort((a, b) => rank(a) - rank(b))) parent.append(section);
+  const order = sortFeatureSections(sections.map(s => ({ id: featureSectionKey(s), el: s })));
+  for (const { el } of order) parent.append(el);
 }
 
-function enableFeatureSectionDrag(root) {
+function applyFeatureSectionCollapse(root) {
+  const collapsed = game.user.getFlag(MODULE_ID, SECTION_COLLAPSE_FLAG) ?? {};
+  for (const section of featureSections(root)) {
+    const key = featureSectionKey(section);
+    const list = section.querySelector(".item-list");
+    const isCollapsed = !!collapsed[key];
+    section.classList.toggle("theia-collapsed", isCollapsed);
+    if (list) list.style.display = isCollapsed ? "none" : "";
+    const caret = section.querySelector(".items-header .theia-section-caret");
+    if (caret) caret.className = `theia-section-caret fa-solid ${isCollapsed ? "fa-caret-right" : "fa-caret-down"}`;
+  }
+}
+
+function enableFeatureSectionControls(root) {
   for (const section of featureSections(root)) {
     const title = section.querySelector(".items-header .item-name");
     if (!title || title.dataset.theiaDrag) continue;
@@ -383,6 +414,26 @@ function enableFeatureSectionDrag(root) {
     title.draggable = true;
     title.style.cursor = "grab";
     title.dataset.tooltipText = "Drag to reorder sections";
+
+    // Collapse caret
+    const caret = document.createElement("i");
+    caret.className = "theia-section-caret fa-solid fa-caret-down";
+    caret.style.cssText = "cursor:pointer;margin-right:6px;width:10px";
+    caret.dataset.tooltipText = "Collapse or expand";
+    caret.addEventListener("click", async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const key = featureSectionKey(section);
+      const collapsed = foundry.utils.deepClone(game.user.getFlag(MODULE_ID, SECTION_COLLAPSE_FLAG) ?? {});
+      if (collapsed[key]) delete collapsed[key];
+      else collapsed[key] = true;
+      await game.user.unsetFlag(MODULE_ID, SECTION_COLLAPSE_FLAG);
+      await game.user.setFlag(MODULE_ID, SECTION_COLLAPSE_FLAG, collapsed);
+      applyFeatureSectionCollapse(root);
+    });
+    title.prepend(caret);
+
+    // Drag to reorder
     title.addEventListener("dragstart", event => {
       event.stopPropagation();
       event.dataTransfer.setData(SECTION_DRAG_TYPE, featureSectionKey(section));
@@ -415,8 +466,13 @@ function enableFeatureSectionDrag(root) {
 Hooks.on("renderCharacterActorSheet", (app, element) => {
   const root = element instanceof HTMLElement ? element : app.element;
   if (!root) return;
-  applyFeatureSectionOrder(root);
-  enableFeatureSectionDrag(root);
+  const refresh = () => {
+    applyFeatureSectionOrder(root);
+    enableFeatureSectionControls(root);
+    applyFeatureSectionCollapse(root);
+  };
+  refresh();
+  requestAnimationFrame(refresh);
 });
 
 /* -------------------------------------------- */
