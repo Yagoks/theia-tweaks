@@ -149,6 +149,12 @@ The dnd5e character sheet groups features by class, species, background and Othe
 
 Any item can be put in one of them with the flag `flags.theia-tweaks.section` = `"actions"` or `"gems"`, or kept where dnd5e puts it with `"none"`. Needs libWrapper.
 
+Drag a section's title onto another section to reorder them. The order is saved per user and applies to every character sheet, in both grouping modes.
+
+## Socketed gems: tooltip and options
+
+SC Simple Sockets shows a socketed gem as a small icon under its item on the actor sheet. Hovering the icon shows the gem's image, name and description; clicking it offers **Show in Chat** (a card with the gem's description) and, when the gem gave the item activities, **Use** for each. A gem Simple Sockets conceals (unidentified, with *Conceal unidentified gems* on) shows only its name to players.
+
 ## Scene lights switch
 
 A GM button in the Token and Lighting controls turns every light of the viewed scene off, or back on. Lights are switched off by hiding them, so neither the scene's darkness nor the world clock lights them again until the button is pressed again. Lights that were already hidden stay hidden.
