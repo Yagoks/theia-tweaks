@@ -1445,26 +1445,109 @@ Hooks.once("setup", () => {
   });
 });
 
-// The dialog tags a formula-0 bonus "Rider"; show the damage type instead (single type) or nothing (type picker).
-Hooks.on("renderApplicationV2", (app, element) => {
-  if (!String(app.id ?? "").startsWith("cat-dialog-app")) return;
-  const root = element ?? app.element;
+// Punch and Grab: once per turn, when an Unarmed Strike hits a Medium or smaller creature on your turn, it can
+// also grapple it. Offered as a rider in the same dialog; the grapple (the Unarmed Strike's Grapple activity, free)
+// happens once the attack's workflow is complete, so it comes before Stunning Strike's prompt is answered.
+const PUNCH_AND_GRAB = "theiaPunchAndGrab";
+const PUNCH_AND_GRAB_SIZES = ["tiny", "sm", "med"];
+
+function punchAndGrabTurnKey() {
+  const combat = game.combat;
+  return combat?.started ? `${combat.id}-${combat.round}-${combat.turn}` : null;
+}
+
+async function punchAndGrabOffer({ document: item, workflow }) {
+  if (workflow.item?.system?.identifier !== "unarmed-strike" || (workflow.activity?.type !== "attack")) return;
+  const actor = workflow.actor;
+  const hits = [...(workflow.hitTargets ?? [])];
+  if (hits.length !== 1) return;
+  const target = hits[0].document ?? hits[0];
+  if (!PUNCH_AND_GRAB_SIZES.includes(target.actor?.system.traits?.size) || target.actor?.statuses?.has("grappled")) return;
+  const combat = game.combat;
+  if (combat?.started && (combat.combatant?.actor?.id !== actor.id)) return;
+  const turnKey = punchAndGrabTurnKey();
+  if (turnKey && (actor.getFlag(MODULE_ID, "punchAndGrab") === turnKey)) return;
+  if (!workflow.item.system.activities.some(a => /grapple/i.test(a.name))) return;
+  return new cat.lib.DamageBonus(item, { formula: "0", optional: true }).withOnUse(async ({ workflow: wf }) => {
+    wf[PUNCH_AND_GRAB] = target.uuid;
+  });
+}
+
+Hooks.on("midi-qol.RollComplete", async workflow => {
+  const targetUuid = workflow?.[PUNCH_AND_GRAB];
+  if (!targetUuid) return;
+  workflow[PUNCH_AND_GRAB] = null;
+  const actor = workflow.actor;
+  const target = fromUuidSync(targetUuid);
+  const grapple = workflow.item?.system.activities.find(a => /grapple/i.test(a.name));
+  if (!actor || !target || !grapple) return;
+  const turnKey = punchAndGrabTurnKey();
+  if (turnKey) await actor.setFlag(MODULE_ID, "punchAndGrab", turnKey);
+  await MidiQOL.completeActivityUse(grapple, { consume: false, midiOptions: { targetUuids: [target.uuid], workflowOptions: { autoRollDamage: "always" } } }, { configure: false }, {});
+  await game.macros.getName("Theia_Grapple_Latch")?.execute({ grappler: workflow.token?.document ?? workflow.token, target });
+});
+
+Hooks.once("setup", () => {
+  if (!game.modules.get("cat")?.active || !globalThis.cat?.api?.registerFnMacro) return;
+  cat.api.registerFnMacro({
+    source: MODULE_ID, identifier: PUNCH_AND_GRAB, rules: "all",
+    roll: [{ pass: "actorOptionalBonusDamage", macro: punchAndGrabOffer, priority: 240 }]
+  });
+});
+
+// The dialog tags a formula-0 bonus "Rider". Show what our riders do instead, keep it through the dialog's partial
+// re-renders, and let only one damage type change (Force or elemental) be picked at a time.
+const THEIA_RIDER_TAGS = {
+  "Empowered Strikes": () => ({ label: CONFIG.DND5E.damageTypes.force.label, icon: CONFIG.DND5E.damageTypes.force.icon }),
+  "Draconic Strike": () => null,
+  "Punch and Grab": () => ({ label: CONFIG.statusEffects.find(e => e.id === "grappled")?.name ?? "Grappled", icon: GRAPPLE_ICON })
+};
+const THEIA_EXCLUSIVE_RIDERS = ["Empowered Strikes", "Draconic Strike"];
+
+function theiaRiderRows(root) {
+  const rows = {};
   for (const span of root?.querySelectorAll?.("label > span") ?? []) {
     const name = span.textContent.trim();
-    const types = (name === "Empowered Strikes") ? MONK_STRIKE_TYPES["empowered-strikes"]
-      : (name === "Draconic Strike") ? MONK_STRIKE_TYPES["draconic-strike"] : null;
-    if (!types) continue;
-    const tag = span.closest(".form-group")?.querySelector(".tags .cat-combobox-tag#formula");
+    if (name in THEIA_RIDER_TAGS) rows[name] = span.closest(".form-group");
+  }
+  return rows;
+}
+
+function applyTheiaRiderTags(root) {
+  for (const [name, group] of Object.entries(theiaRiderRows(root))) {
+    const tag = group?.querySelector(".tags .cat-combobox-tag#formula");
     if (!tag || (tag.dataset.tooltip !== "CAT.OptionalBonus.Rider.Hint")) continue;
-    if (types.length > 1) { tag.remove(); continue; }
-    const config = CONFIG.DND5E.damageTypes[types[0]];
-    tag.dataset.tooltip = config.label;
+    const info = THEIA_RIDER_TAGS[name]();
+    if (!info) { tag.remove(); continue; }
+    tag.dataset.tooltip = info.label;
     tag.style.display = "inline-flex";
     tag.style.alignItems = "center";
     tag.style.gap = "0.25em";
     tag.style.whiteSpace = "nowrap";
-    tag.innerHTML = `<img src="${config.icon}" alt="" style="height:1.1em;width:1.1em;flex:none;border:none;margin:0;"><span>${config.label}</span>`;
+    tag.innerHTML = `<img src="${info.icon}" alt="" style="height:1.1em;width:1.1em;flex:none;border:none;margin:0;"><span>${foundry.utils.escapeHTML(game.i18n.localize(info.label))}</span>`;
   }
+}
+
+Hooks.on("renderApplicationV2", (app, element) => {
+  if (!String(app.id ?? "").startsWith("cat-dialog-app")) return;
+  const root = element ?? app.element;
+  if (!root) return;
+  applyTheiaRiderTags(root);
+  if (root.dataset.theiaRiders) return;
+  root.dataset.theiaRiders = "1";
+  new MutationObserver(() => applyTheiaRiderTags(root)).observe(root, { childList: true, subtree: true });
+  root.addEventListener("change", event => {
+    const box = event.target;
+    if (!(box instanceof HTMLInputElement) || (box.type !== "checkbox") || !box.checked) return;
+    const rows = theiaRiderRows(root);
+    const mine = THEIA_EXCLUSIVE_RIDERS.find(n => rows[n]?.contains(box));
+    if (!mine) return;
+    for (const other of THEIA_EXCLUSIVE_RIDERS) {
+      if (other === mine) continue;
+      const otherBox = rows[other]?.querySelector(".form-fields > input[type=checkbox]");
+      if (otherBox?.checked) otherBox.click();
+    }
+  });
 });
 
 /* -------------------------------------------- */
@@ -1488,7 +1571,8 @@ Hooks.on("midi-qol.RollComplete", async workflow => {
     name: activity.name.replace(/\s*\(.*\)\s*$/, ""),
     img: workflow.item?.img,
     origin: workflow.item?.uuid,
-    duration: { value: 6, units: "seconds", expiry: "turnEnd" },
+    // No duration value: Foundry 14 only expires an effect at its expiry event once its duration has run out.
+    duration: { value: null, units: "seconds", expiry: "turnEnd" },
     flags: { [MODULE_ID]: { monkMovement: true } }
   }]);
 });
