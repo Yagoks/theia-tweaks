@@ -475,6 +475,71 @@ Hooks.on("renderCharacterActorSheet", (app, element) => {
   requestAnimationFrame(refresh);
 });
 
+/**
+ * The same caret collapses the sections of the Inventory tab (by item type) and the Spells tab (by casting method
+ * and spell level), saved per user in the same flag (keys "inventory:<type>" and "spells:<method>:<level>").
+ */
+const COLLAPSIBLE_TABS = {
+  inventory: s => {
+    const type = s.dataset.groupType ?? s.dataset.groupContents;
+    return type ? `inventory:${type}` : null;
+  },
+  spells: s => ((s.dataset.method !== undefined) ? `spells:${s.dataset.method}:${s.dataset.level ?? ""}` : null)
+};
+
+function collapsibleSections(root, tab) {
+  const element = root.querySelector(`.tab[data-tab="${tab}"]`);
+  const keyOf = COLLAPSIBLE_TABS[tab];
+  return element ? [...element.querySelectorAll(".items-section")].map(s => [s, keyOf(s)]).filter(([, k]) => k) : [];
+}
+
+function applyTabCollapse(root, tab) {
+  const collapsed = game.user.getFlag(MODULE_ID, SECTION_COLLAPSE_FLAG) ?? {};
+  for (const [section, key] of collapsibleSections(root, tab)) {
+    const isCollapsed = !!collapsed[key];
+    section.classList.toggle("theia-collapsed", isCollapsed);
+    const list = section.querySelector(".item-list");
+    if (list) list.style.display = isCollapsed ? "none" : "";
+    const caret = section.querySelector(".items-header .theia-section-caret");
+    if (caret) caret.className = `theia-section-caret fa-solid ${isCollapsed ? "fa-caret-right" : "fa-caret-down"}`;
+  }
+}
+
+function enableTabCollapse(root, tab) {
+  for (const [section, key] of collapsibleSections(root, tab)) {
+    const title = section.querySelector(".items-header .item-name");
+    if (!title || title.querySelector(".theia-section-caret")) continue;
+    const caret = document.createElement("i");
+    caret.className = "theia-section-caret fa-solid fa-caret-down";
+    caret.style.cssText = "cursor:pointer;margin-right:6px;width:10px";
+    caret.dataset.tooltipText = "Collapse or expand";
+    caret.addEventListener("click", async event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const collapsed = foundry.utils.deepClone(game.user.getFlag(MODULE_ID, SECTION_COLLAPSE_FLAG) ?? {});
+      if (collapsed[key]) delete collapsed[key];
+      else collapsed[key] = true;
+      await game.user.unsetFlag(MODULE_ID, SECTION_COLLAPSE_FLAG);
+      await game.user.setFlag(MODULE_ID, SECTION_COLLAPSE_FLAG, collapsed);
+      applyTabCollapse(root, tab);
+    });
+    title.prepend(caret);
+  }
+}
+
+Hooks.on("renderCharacterActorSheet", (app, element) => {
+  const root = element instanceof HTMLElement ? element : app.element;
+  if (!root) return;
+  const refresh = () => {
+    for (const tab of Object.keys(COLLAPSIBLE_TABS)) {
+      enableTabCollapse(root, tab);
+      applyTabCollapse(root, tab);
+    }
+  };
+  refresh();
+  requestAnimationFrame(refresh);
+});
+
 /* -------------------------------------------- */
 /*  Socketed gems: tooltip and options          */
 /* -------------------------------------------- */

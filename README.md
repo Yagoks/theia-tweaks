@@ -151,6 +151,8 @@ Any item can be put in one of them with the flag `flags.theia-tweaks.section` = 
 
 Default order: Class Features, Species Features, Background Features, Other Features, Item Features, Actions. Drag a section's title onto another section to reorder them, and click the caret before a title to collapse or expand it. Both are saved per user, apply to every character sheet and hold when the sheet is reopened: the order is applied to the sheet's section data before it renders.
 
+The same caret collapses the sections of the **Inventory** tab (by item type) and the **Spells** tab (by casting method and spell level), also saved per user.
+
 ## Socketed gems: tooltip and options
 
 SC Simple Sockets shows a socketed gem as a small icon under its item on the actor sheet. Hovering the icon shows the gem's image, name and description; clicking it offers **Show in Chat** (a card with the gem's description) and, when the gem gave the item activities, **Use** for each. A gem Simple Sockets conceals (unidentified, with *Conceal unidentified gems* on) shows only its name to players.
