@@ -1368,3 +1368,38 @@ Hooks.on("getSceneControlButtons", controls => {
     if (group?.tools) group.tools.theiaSceneLights = { ...tool };
   }
 });
+
+/* -------------------------------------------- */
+/*  Find Familiar: recast replaces the familiar */
+/* -------------------------------------------- */
+// CPR's Find Familiar refuses to cast while a familiar exists ("A familiar is already summoned"),
+// which also leaves the spell stuck if the familiar's token was deleted by hand. RAW, casting again
+// replaces the familiar's form, so: confirm, dismiss the old familiar through CAT, then cast normally.
+const FIND_FAMILIAR_IDENTIFIER = "find-familiar";
+
+async function confirmFamiliarRecast(activity) {
+  const item = activity?.item;
+  if ((item?.system?.identifier !== FIND_FAMILIAR_IDENTIFIER) || (activity.identifier !== FIND_FAMILIAR_IDENTIFIER)) return true;
+  const summonUtils = globalThis.cat?.utils?.summonUtils;
+  if (!summonUtils?.getSummonsBySource) return true;
+  const summons = summonUtils.getSummonsBySource(item);
+  if (!summons.length) return true;
+  const names = [...new Set(summons.map(s => s.actor?.name).filter(Boolean))].join(", ") || "a familiar";
+  const content = `${item.actor?.name ?? "This creature"} already has a familiar (${names}). Casting ${item.name} again dismisses it and summons a new one. Continue?`;
+  const confirm = globalThis.cat?.utils?.dialogUtils?.confirm;
+  const ok = confirm ? await confirm(item.name, content) : await foundry.applications.api.DialogV2.confirm({ window: { title: item.name }, content: `<p>${content}</p>` });
+  if (!ok) return false;
+  for (const summon of summons) {
+    try { await summonUtils.deleteSummon(summon); }
+    catch (err) { console.warn(`${MODULE_ID} | Could not dismiss old familiar`, err); }
+  }
+  return true;
+}
+
+Hooks.once("ready", () => {
+  if (!game.modules.get("lib-wrapper")?.active || !globalThis.cat) return;
+  libWrapper.register(MODULE_ID, "CONFIG.DND5E.activityTypes.utility.documentClass.prototype.use", async function (wrapped, ...args) {
+    if (!(await confirmFamiliarRecast(this))) return;
+    return wrapped(...args);
+  }, "MIXED");
+});
