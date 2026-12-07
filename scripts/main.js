@@ -346,6 +346,193 @@ Hooks.once("init", () => {
   }, "WRAPPER");
 });
 
+/**
+ * Each user can reorder the Features tab sections by dragging a section's title onto another section. The order is
+ * kept per user (flags.theia-tweaks.featureSectionOrder), for every character sheet and both grouping modes.
+ */
+const SECTION_ORDER_FLAG = "featureSectionOrder";
+const SECTION_DRAG_TYPE = "text/theia-section";
+
+function featureSectionKey(section) {
+  return section.dataset.groupOrigin ?? section.dataset.groupActivation ?? null;
+}
+
+function featureSections(root) {
+  const tab = root.querySelector('.tab[data-tab="features"]');
+  return tab ? [...tab.querySelectorAll(".items-section")].filter(s => featureSectionKey(s)) : [];
+}
+
+function applyFeatureSectionOrder(root) {
+  const sections = featureSections(root);
+  const parent = sections[0]?.parentElement;
+  if (!parent) return;
+  const saved = game.user.getFlag(MODULE_ID, SECTION_ORDER_FLAG) ?? [];
+  if (!saved.length) return;
+  const rank = s => {
+    const i = saved.indexOf(featureSectionKey(s));
+    return i === -1 ? saved.length + sections.indexOf(s) : i;
+  };
+  for (const section of [...sections].sort((a, b) => rank(a) - rank(b))) parent.append(section);
+}
+
+function enableFeatureSectionDrag(root) {
+  for (const section of featureSections(root)) {
+    const title = section.querySelector(".items-header .item-name");
+    if (!title || title.dataset.theiaDrag) continue;
+    title.dataset.theiaDrag = "true";
+    title.draggable = true;
+    title.style.cursor = "grab";
+    title.dataset.tooltipText = "Drag to reorder sections";
+    title.addEventListener("dragstart", event => {
+      event.stopPropagation();
+      event.dataTransfer.setData(SECTION_DRAG_TYPE, featureSectionKey(section));
+      event.dataTransfer.effectAllowed = "move";
+    });
+    section.addEventListener("dragover", event => {
+      if (!event.dataTransfer.types.includes(SECTION_DRAG_TYPE)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    section.addEventListener("drop", async event => {
+      const key = event.dataTransfer.getData(SECTION_DRAG_TYPE);
+      if (!key) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const keys = featureSections(root).map(featureSectionKey);
+      const target = featureSectionKey(section);
+      if (key === target) return;
+      keys.splice(keys.indexOf(key), 1);
+      const { top, height } = section.getBoundingClientRect();
+      const after = event.clientY > top + (height / 2);
+      keys.splice(keys.indexOf(target) + (after ? 1 : 0), 0, key);
+      const saved = (game.user.getFlag(MODULE_ID, SECTION_ORDER_FLAG) ?? []).filter(k => !keys.includes(k));
+      await game.user.setFlag(MODULE_ID, SECTION_ORDER_FLAG, [...keys, ...saved]);
+      applyFeatureSectionOrder(root);
+    });
+  }
+}
+
+Hooks.on("renderCharacterActorSheet", (app, element) => {
+  const root = element instanceof HTMLElement ? element : app.element;
+  if (!root) return;
+  applyFeatureSectionOrder(root);
+  enableFeatureSectionDrag(root);
+});
+
+/* -------------------------------------------- */
+/*  Socketed gems: tooltip and options          */
+/* -------------------------------------------- */
+
+/**
+ * SC Simple Sockets shows a socketed gem as a small icon under its host item on the actor sheet, with no way to read
+ * what the gem does. Hovering it shows the gem's image, name and description (from the snapshot Simple Sockets keeps
+ * on the host item); clicking it offers Show in Chat and, when the gem gave the item activities, Use. A gem that
+ * Simple Sockets conceals (unidentified, with "Conceal unidentified gems" on) shows only its name to players.
+ */
+const SOCKETS_ID = "sc-simple-sockets";
+
+function gemSlotsOf(item) {
+  return (item?.getFlag?.(SOCKETS_ID, "sockets") ?? []).map((slot, index) => ({ slot, index })).filter(s => s.slot?.gem);
+}
+
+function gemSnapshotData(slot) {
+  const data = slot?._gemData?.data;
+  if (typeof data !== "string") return data ?? null;
+  try { return JSON.parse(data); } catch { return null; }
+}
+
+function gemIsConcealed(slot) {
+  if (game.user.isGM) return false;
+  let conceal = true;
+  try { conceal = game.settings.get(SOCKETS_ID, "concealUnidentifiedGems"); } catch {}
+  return conceal && (gemSnapshotData(slot)?.system?.identified === false);
+}
+
+function gemForBadge(badge, actor) {
+  const container = badge.closest(".sc-sockets-badges[data-item-id]");
+  const item = actor?.items?.get(container?.dataset.itemId);
+  if (!item) return null;
+  const name = badge.querySelector("img")?.alt;
+  const filled = [...container.querySelectorAll(".gem:not(.empty)")];
+  const position = filled.filter(b => b.querySelector("img")?.alt === name).indexOf(badge);
+  const match = gemSlotsOf(item).filter(({ slot }) => (slot.gem.name === name) || (slot._gemData?.name === name))[position];
+  return match ? { item, ...match } : null;
+}
+
+function gemTooltipHtml({ slot }, description) {
+  const name = foundry.utils.escapeHTML(slot.gem?.name ?? slot._gemData?.name ?? "");
+  const img = slot.gem?.img ?? slot._gemData?.img ?? "";
+  const body = gemIsConcealed(slot) ? "" : `<div class="theia-gem-tooltip-body">${description}</div>`;
+  return `<section class="theia-gem-tooltip" style="max-width:360px">`
+    + `<header style="display:flex;align-items:center;gap:6px;margin-bottom:4px">`
+    + `<img src="${img}" width="32" height="32" style="border:none"><strong>${name}</strong></header>`
+    + `${body}<footer style="opacity:.7;font-size:.85em;margin-top:4px">Click for options</footer></section>`;
+}
+
+async function gemDescription({ item, slot }) {
+  const raw = (slot._gemData?.description ?? "") + (slot._gemData?.socketDescription ?? "");
+  return foundry.applications.ux.TextEditor.implementation.enrichHTML(raw, { relativeTo: item, secrets: false });
+}
+
+function gemActivities({ item, index }) {
+  return (item.system.activities?.contents ?? [...(item.system.activities ?? [])])
+    .filter(a => a.flags?.[SOCKETS_ID]?.sourceGem?.slot === index);
+}
+
+async function gemShowInChat(gem) {
+  const name = gem.slot.gem?.name ?? gem.slot._gemData?.name;
+  const img = gem.slot.gem?.img ?? gem.slot._gemData?.img;
+  const content = gemIsConcealed(gem.slot) ? "" : await gemDescription(gem);
+  await ChatMessage.implementation.create({
+    speaker: ChatMessage.implementation.getSpeaker({ actor: gem.item.actor }),
+    content: `<div class="dnd5e2 chat-card item-card"><section class="card-header description">`
+      + `<header class="summary"><img class="gold-icon" src="${img}"><div class="name-stacked">`
+      + `<span class="title">${foundry.utils.escapeHTML(name)}</span><span class="subtitle">${foundry.utils.escapeHTML(gem.item.name)}</span>`
+      + `</div></header><section class="details card-content">${content}</section></section></div>`
+  });
+}
+
+async function gemOptions(gem) {
+  const activities = gemIsConcealed(gem.slot) ? [] : gemActivities(gem);
+  const buttons = [{ action: "chat", label: "Show in Chat", icon: "fa-solid fa-comment", default: true }];
+  for (const activity of activities) buttons.push({ action: activity.id, label: `Use: ${activity.name}`, icon: "fa-solid fa-gem" });
+  const choice = await foundry.applications.api.DialogV2.wait({
+    window: { title: gem.slot.gem?.name ?? "Gem", icon: "fa-solid fa-gem" },
+    content: `<p>${foundry.utils.escapeHTML(gem.item.name)}</p>`, buttons, rejectClose: false
+  });
+  if (choice === "chat") return gemShowInChat(gem);
+  const activity = activities.find(a => a.id === choice);
+  if (activity) return activity.use();
+}
+
+Hooks.on("renderActorSheetV2", (app, element) => {
+  const root = element instanceof HTMLElement ? element : app.element;
+  if (!root || root.dataset.theiaGems || !game.modules.get(SOCKETS_ID)?.active) return;
+  root.dataset.theiaGems = "true";
+  root.addEventListener("pointerover", event => {
+    const badge = event.target.closest?.(".sc-sockets-badges .gem:not(.empty)");
+    if (!badge || badge.dataset.tooltipHtml) return;
+    const gem = gemForBadge(badge, app.document);
+    if (!gem) return;
+    badge.dataset.tooltipDirection = "LEFT";
+    badge.dataset.tooltipHtml = gemTooltipHtml(gem, foundry.utils.cleanHTML(gem.slot._gemData?.description ?? ""));
+    gemDescription(gem).then(html => {
+      badge.dataset.tooltipHtml = gemTooltipHtml(gem, html);
+      if (game.tooltip.element === badge) game.tooltip.activate(badge);
+    });
+  }, true);
+  root.addEventListener("click", event => {
+    const badge = event.target.closest?.(".sc-sockets-badges .gem:not(.empty)");
+    if (!badge) return;
+    const gem = gemForBadge(badge, app.document);
+    if (!gem) return;
+    event.preventDefault();
+    event.stopPropagation();
+    game.tooltip.deactivate();
+    gemOptions(gem);
+  }, true);
+});
+
 /* -------------------------------------------- */
 /*  Multi-beam spells                           */
 /* -------------------------------------------- */
