@@ -1446,9 +1446,8 @@ Hooks.once("setup", () => {
 });
 
 // Punch and Grab: once per turn, when an Unarmed Strike hits a Medium or smaller creature on your turn, it can
-// also grapple it. Offered as a rider in the same dialog; the grapple (the Unarmed Strike's Grapple activity, free)
-// happens once the attack's workflow is complete, so it comes before Stunning Strike's prompt is answered.
-const PUNCH_AND_GRAB = "theiaPunchAndGrab";
+// also grapple it (the Unarmed Strike's Grapple activity, free). Asked once the attack's workflow is complete, so it
+// comes after Stunning Strike's prompt. The feature is found by its identifier "punch-and-grab".
 const PUNCH_AND_GRAB_SIZES = ["tiny", "sm", "med"];
 
 function punchAndGrabTurnKey() {
@@ -1456,9 +1455,11 @@ function punchAndGrabTurnKey() {
   return combat?.started ? `${combat.id}-${combat.round}-${combat.turn}` : null;
 }
 
-async function punchAndGrabOffer({ document: item, workflow }) {
-  if (workflow.item?.system?.identifier !== "unarmed-strike" || (workflow.activity?.type !== "attack")) return;
+Hooks.on("midi-qol.RollComplete", async workflow => {
+  if ((workflow?.item?.system?.identifier !== "unarmed-strike") || (workflow.activity?.type !== "attack")) return;
   const actor = workflow.actor;
+  const feature = actor?.items.find(i => i.system.identifier === "punch-and-grab");
+  if (!feature || !actor.isOwner) return;
   const hits = [...(workflow.hitTargets ?? [])];
   if (hits.length !== 1) return;
   const target = hits[0].document ?? hits[0];
@@ -1467,40 +1468,23 @@ async function punchAndGrabOffer({ document: item, workflow }) {
   if (combat?.started && (combat.combatant?.actor?.id !== actor.id)) return;
   const turnKey = punchAndGrabTurnKey();
   if (turnKey && (actor.getFlag(MODULE_ID, "punchAndGrab") === turnKey)) return;
-  if (!workflow.item.system.activities.some(a => /grapple/i.test(a.name))) return;
-  return new cat.lib.DamageBonus(item, { formula: "0", optional: true }).withOnUse(async ({ workflow: wf }) => {
-    wf[PUNCH_AND_GRAB] = target.uuid;
-  });
-}
-
-Hooks.on("midi-qol.RollComplete", async workflow => {
-  const targetUuid = workflow?.[PUNCH_AND_GRAB];
-  if (!targetUuid) return;
-  workflow[PUNCH_AND_GRAB] = null;
-  const actor = workflow.actor;
-  const target = fromUuidSync(targetUuid);
-  const grapple = workflow.item?.system.activities.find(a => /grapple/i.test(a.name));
-  if (!actor || !target || !grapple) return;
-  const turnKey = punchAndGrabTurnKey();
+  const grapple = workflow.item.system.activities.find(a => /grapple/i.test(a.name));
+  if (!grapple) return;
+  const content = `Grapple ${foundry.utils.escapeHTML(target.name)} too? Once per turn; the target makes the Grapple saving throw.`;
+  const confirm = globalThis.cat?.utils?.dialogUtils?.confirm;
+  const yes = confirm ? await confirm(feature.name, content)
+    : await foundry.applications.api.DialogV2.confirm({ window: { title: feature.name }, content: `<p>${content}</p>`, rejectClose: false });
+  if (!yes) return;
   if (turnKey) await actor.setFlag(MODULE_ID, "punchAndGrab", turnKey);
   await MidiQOL.completeActivityUse(grapple, { consume: false, midiOptions: { targetUuids: [target.uuid], workflowOptions: { autoRollDamage: "always" } } }, { configure: false }, {});
   await game.macros.getName("Theia_Grapple_Latch")?.execute({ grappler: workflow.token?.document ?? workflow.token, target });
-});
-
-Hooks.once("setup", () => {
-  if (!game.modules.get("cat")?.active || !globalThis.cat?.api?.registerFnMacro) return;
-  cat.api.registerFnMacro({
-    source: MODULE_ID, identifier: PUNCH_AND_GRAB, rules: "all",
-    roll: [{ pass: "actorOptionalBonusDamage", macro: punchAndGrabOffer, priority: 240 }]
-  });
 });
 
 // The dialog tags a formula-0 bonus "Rider". Show what our riders do instead, keep it through the dialog's partial
 // re-renders, and let only one damage type change (Force or elemental) be picked at a time.
 const THEIA_RIDER_TAGS = {
   "Empowered Strikes": () => ({ label: CONFIG.DND5E.damageTypes.force.label, icon: CONFIG.DND5E.damageTypes.force.icon }),
-  "Draconic Strike": () => null,
-  "Punch and Grab": () => ({ label: CONFIG.statusEffects.find(e => e.id === "grappled")?.name ?? "Grappled", icon: GRAPPLE_ICON })
+  "Draconic Strike": () => null
 };
 const THEIA_EXCLUSIVE_RIDERS = ["Empowered Strikes", "Draconic Strike"];
 

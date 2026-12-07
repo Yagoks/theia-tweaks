@@ -173,7 +173,7 @@ Chris's Premades refuses to cast Find Familiar while the caster already has a fa
 
 Empowered Strikes (Force) and Draconic Strike (acid, cold, fire, lightning or poison) only change an Unarmed Strike's damage type. Chris's Premades asks for each in its own dialog, one after the other. With the items pointing at the `theiaMonkStrike` macro (`flags.cat.macros.roll`), both are entries of the Optional Bonus damage dialog instead: Empowered Strikes shows a Force tag, Draconic Strike a damage type picker, only one of the two can be ticked (the dialog is then titled "Damage Change"), and the picked type replaces the roll's type.
 
-Punch and Grab (`theiaPunchAndGrab`) is offered in the same dialog once per turn, on your turn, when an Unarmed Strike hits a Medium or smaller creature that isn't grappled yet. Ticking it uses the Unarmed Strike's Grapple activity for free once the attack is done.
+Punch and Grab (the feature with identifier `punch-and-grab`) is asked once the Unarmed Strike's workflow is complete, so after Stunning Strike: once per turn, on your turn, when it hit a Medium or smaller creature that isn't grappled yet. Yes uses the Unarmed Strike's Grapple activity for free.
 
 ## Monk movement trail
 
