@@ -165,5 +165,9 @@ A GM button in the Token and Lighting controls turns every light of the viewed s
 
 The Theia_Frenzied_Madness macro keeps one "Frenzied Madness (n/5)" effect per creature. Its stacks 1 to 4 are token statuses, each with its own numbered icon (`Atlantis/icons/frenzied-madness-1.webp` to `-4.webp`), so the token shows how close the madness is to bursting. The GM can set the stacks from the token HUD: picking a level replaces the creature's current madness effect with that level. The status always follows the stack count, however the effect was created.
 
+## Recasting Find Familiar
+
+Chris's Premades refuses to cast Find Familiar while the caster already has a familiar, and it only says so in CAT's log. The spell also stays blocked if the familiar's token was deleted by hand. Casting it again now asks to confirm. On Yes, the old familiar is dismissed through CAT and the spell goes on as usual, so a new familiar (or a new form) can be picked. On No, nothing changes.
+
 ## Install
 Manifest URL: `https://github.com/Yagoks/theia-tweaks/releases/latest/download/module.json`
