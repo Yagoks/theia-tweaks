@@ -291,6 +291,62 @@ Hooks.once("init", () => {
 });
 
 /* -------------------------------------------- */
+/*  Features tab: Actions and Gems sections     */
+/* -------------------------------------------- */
+
+/**
+ * The dnd5e character sheet groups features by class, species, background and "Other Features". Two more sections
+ * are added after them, in both grouping modes (by origin and by active/passive):
+ * - Actions: the standard actions every character gets (Dash, Dodge, Help…), recognized by identifier when they
+ *   aren't granted by a class, species or background;
+ * - Gems: features that come from a socketed gem (Matron's Grave-Sign).
+ * Any item can be moved to one of them with the flag `flags.theia-tweaks.section` = "actions" or "gems", or kept
+ * where dnd5e puts it with "none".
+ */
+const THEIA_FEATURE_SECTIONS = {
+  actions: { label: "Actions", order: 3100 },
+  gems: { label: "Gems", order: 3200 }
+};
+const STANDARD_ACTIONS = new Set([
+  "attack", "check-cover", "dash", "disengage", "dodge", "fall", "grapple", "help", "hide", "improvise", "influence",
+  "jump", "knock-out", "long-jump", "magic", "mount", "ready", "search", "shove", "squeeze", "stabilize", "study",
+  "suffocation", "underwater", "utilize"
+]);
+
+function theiaFeatureSection(item) {
+  const flag = item.getFlag?.(MODULE_ID, "section");
+  if (flag === "none") return null;
+  if (flag in THEIA_FEATURE_SECTIONS) return flag;
+  if ((item.type === "feat") && !item.system.advancementRootItem && STANDARD_ACTIONS.has(item.system.identifier)) {
+    return "actions";
+  }
+  return null;
+}
+
+Hooks.once("init", () => {
+  if (!game.modules.get("lib-wrapper")?.active || (game.system.id !== "dnd5e")) return;
+  const sheet = "dnd5e.applications.actor.CharacterActorSheet.prototype";
+  libWrapper.register(MODULE_ID, `${sheet}._prepareItemFeature`, async function(wrapped, item, ctx, ...args) {
+    const result = await wrapped(item, ctx, ...args);
+    const section = theiaFeatureSection(item);
+    if (section && ctx?.groups) ctx.groups.origin = ctx.groups.activation = `theia-${section}`;
+    return result;
+  }, "WRAPPER");
+  libWrapper.register(MODULE_ID, `${sheet}._prepareFeaturesContext`, async function(wrapped, context, options, ...args) {
+    const result = await wrapped(context, options, ...args);
+    const Inventory = customElements.get(this.options.elements.inventory);
+    if (!Inventory || !Array.isArray(context.sections)) return result;
+    const columns = context.sections[0]?.columns
+      ?? Inventory.mapColumns([{ id: "uses", order: 200 }, "recovery", "controls"]);
+    const extra = Object.entries(THEIA_FEATURE_SECTIONS).map(([id, { label, order }]) => ({
+      columns, id: `theia-${id}`, label, order, groups: { origin: `theia-${id}`, activation: `theia-${id}` }
+    }));
+    context.sections = [...context.sections, ...Inventory.prepareSections(extra)];
+    return result;
+  }, "WRAPPER");
+});
+
+/* -------------------------------------------- */
 /*  Multi-beam spells                           */
 /* -------------------------------------------- */
 

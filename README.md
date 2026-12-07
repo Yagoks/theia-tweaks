@@ -140,6 +140,15 @@ The toolkit gives its two grapple effects ("Grappling X" and "Grappled by Y") th
 
 Foundry 14 ends effects with a time-based duration (1 minute, 1 hour…) when the world time passes it, outside or inside combat (each round advances the clock 6 seconds). It measures the remaining time with the world calendar, and Seasons & Stars' calendar does date arithmetic there: "0 days and 6 seconds" became minus one day, so those effects never expired (Giant's Might, Hex…) and their remaining time showed as a date. While an effect's duration is measured, this module uses Foundry's own calendar arithmetic and formatting; Seasons & Stars keeps its calendar everywhere else. Needs libWrapper (falls back to a direct patch).
 
+## Features tab: Actions and Gems
+
+The dnd5e character sheet groups features by class, species, background and Other Features. Two sections are added after them, in both grouping modes (by origin and by active/passive), and stay hidden when empty:
+
+- **Actions**: the standard actions every character has (Attack, Dash, Dodge, Help, Hide, Ready, Search…), recognized by identifier when no class, species or background grants them.
+- **Gems**: features that come from a socketed gem.
+
+Any item can be put in one of them with the flag `flags.theia-tweaks.section` = `"actions"` or `"gems"`, or kept where dnd5e puts it with `"none"`. Needs libWrapper.
+
 ## Scene lights switch
 
 A GM button in the Token and Lighting controls turns every light of the viewed scene off, or back on. Lights are switched off by hiding them, so neither the scene's darkness nor the world clock lights them again until the button is pressed again. Lights that were already hidden stay hidden.
