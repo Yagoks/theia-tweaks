@@ -1822,3 +1822,36 @@ Hooks.on("moveToken", (tokenDoc, movement, operation, user) => {
   const points = [movement.origin, ...(movement.passed?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x));
   for (let i = 1; i < points.length; i++) playMonkTrail(tokenDoc, points[i - 1], points[i]);
 });
+
+/* -------------------------------------------- */
+/*  Socketed gems: guard for updates in bulk    */
+/* -------------------------------------------- */
+
+/**
+ * SC Simple Sockets strips an item's activities and effects when it stops being a gem. It keeps a single "was a gem"
+ * answer per update, so when several items are updated together (a level-up) and the last one is a loose gem, every
+ * other item is taken for an ex-gem and stripped. When an item's gem state doesn't change, this tells Simple Sockets to
+ * leave the contents of that update alone. Turning one item into a gem, or back, still works as before.
+ */
+function guardGemLifecycle(item, changes, options) {
+  const sockets = options?.[SOCKETS_ID];
+  if (!sockets?.gemTransition) return;
+  if (!sockets.theiaGuard) {
+    const { wasGem, willBeGem } = sockets.gemTransition;
+    if (sockets.skipGemLifecycle || (wasGem !== willBeGem)) return;
+    sockets.skipGemLifecycle = sockets.theiaGuard = true;
+    return;
+  }
+  // With the guard on, Simple Sockets reads the gem subtype of the next items from their type alone: keep the stored one.
+  const get = foundry.utils.getProperty;
+  const typeChanged = ["type", "system.type.value", "system.type.subtype"].some(path => {
+    const next = get(changes, path);
+    return (next !== undefined) && (next !== get(item, path));
+  });
+  if (!typeChanged) foundry.utils.setProperty(changes, `flags.${SOCKETS_ID}.gemSubtype`, get(item, `flags.${SOCKETS_ID}.gemSubtype`) ?? null);
+}
+
+// Registered at setup so that it runs after Simple Sockets' own hook.
+Hooks.once("setup", () => {
+  if (game.modules.get(SOCKETS_ID)?.active) Hooks.on("preUpdateItem", guardGemLifecycle);
+});
